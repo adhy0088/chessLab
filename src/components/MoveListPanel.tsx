@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FlipVertical2,
+  Pencil,
   RotateCcw,
   Sparkles,
   Square,
@@ -23,8 +24,10 @@ export interface ActiveMoveSummary {
 
 export interface BoardNavBarProps {
   lang?: AppLanguage;
+  editMode?: boolean;
   onFlipBoard: () => void;
   onResetBoard: () => void;
+  onToggleEditMode?: () => void;
   onPrev: () => void;
   onNext: () => void;
   onFirst: () => void;
@@ -33,8 +36,10 @@ export interface BoardNavBarProps {
 
 export const BoardNavBar: React.FC<BoardNavBarProps> = ({
   lang = 'en',
+  editMode = false,
   onFlipBoard,
   onResetBoard,
+  onToggleEditMode,
   onPrev,
   onNext,
   onFirst,
@@ -42,7 +47,11 @@ export const BoardNavBar: React.FC<BoardNavBarProps> = ({
 }) => {
   const t = TRANSLATIONS[lang];
   return (
-    <div className="grid grid-cols-6 border border-[#383632] bg-[#21201d] rounded-[4px] overflow-hidden divide-x divide-[#312f2b]">
+    <div
+      className={`grid ${
+        onToggleEditMode ? 'grid-cols-7' : 'grid-cols-6'
+      } border border-[#383632] bg-[#21201d] rounded-[4px] overflow-hidden divide-x divide-[#312f2b]`}
+    >
       <button
         type="button"
         onClick={onFlipBoard}
@@ -97,6 +106,21 @@ export const BoardNavBar: React.FC<BoardNavBarProps> = ({
       >
         <RotateCcw className="w-3.5 h-3.5" />
       </button>
+      {onToggleEditMode && (
+        <button
+          type="button"
+          onClick={onToggleEditMode}
+          className={`py-2.5 flex items-center justify-center transition-colors cursor-pointer ${
+            editMode
+              ? 'bg-[#363126] text-[#f5cf76]'
+              : 'text-[#b5b0a8] hover:text-white hover:bg-[#32302b]'
+          }`}
+          title={t.editPositionTitle}
+          aria-label={t.navEditPosition}
+        >
+          <Pencil className="w-3.5 h-3.5" />
+        </button>
+      )}
     </div>
   );
 };

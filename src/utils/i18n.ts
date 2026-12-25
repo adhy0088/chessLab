@@ -54,7 +54,29 @@ export interface Translations {
   settingsSound: string;
   soundOn: string;
   soundOff: string;
+  settingsEvalBarSide: string;
+  evalSideLeft: string;
+  evalSideRight: string;
   settingsPgnFen: string;
+  navEditPosition: string;
+  editPositionTitle: string;
+  editTurnLabel: string;
+  editTurnWhite: string;
+  editTurnBlack: string;
+  editToolMove: string;
+  editToolErase: string;
+  editClearBoard: string;
+  editKingsOnly: string;
+  editStartPos: string;
+  editCastlingLabel: string;
+  editApplyBtn: string;
+  editCancelBtn: string;
+  editFenLabel: string;
+  editErrKings: string;
+  editErrPawnRank: string;
+  editErrOppInCheck: string;
+  editErrInvalidFen: string;
+  editHint: string;
   navDonate: string;
   donateModalTitle: string;
   donateModalDesc: string;
@@ -272,7 +294,29 @@ export const TRANSLATIONS: Record<AppLanguage, Translations> = {
     settingsSound: 'Piece Sound',
     soundOn: 'On',
     soundOff: 'Off',
+    settingsEvalBarSide: 'Eval Bar Side',
+    evalSideLeft: 'Left',
+    evalSideRight: 'Right',
     settingsPgnFen: 'Import / Export PGN & FEN',
+    navEditPosition: 'Edit Position',
+    editPositionTitle: 'Edit board position & turn',
+    editTurnLabel: 'Side to move',
+    editTurnWhite: 'White to move',
+    editTurnBlack: 'Black to move',
+    editToolMove: 'Move',
+    editToolErase: 'Erase',
+    editClearBoard: 'Clear',
+    editKingsOnly: 'Kings Only',
+    editStartPos: 'Start Pos',
+    editCastlingLabel: 'Castling',
+    editApplyBtn: 'Apply Position',
+    editCancelBtn: 'Cancel',
+    editFenLabel: 'FEN',
+    editErrKings: 'Position must have exactly 1 White King and 1 Black King.',
+    editErrPawnRank: 'Pawns cannot be placed on the 1st or 8th rank.',
+    editErrOppInCheck: 'The non-moving king cannot already be in check.',
+    editErrInvalidFen: 'Invalid chess position FEN.',
+    editHint: 'Click or drag pieces to set up the board. Right-click any square to erase.',
     navDonate: 'Donate',
     donateModalTitle: 'Support CaturLab via SociaBuzz',
     donateModalDesc: 'If you enjoy analyzing openings, traps, and Stockfish lines on CaturLab, you can support ongoing development through SociaBuzz.',
@@ -485,7 +529,29 @@ export const TRANSLATIONS: Record<AppLanguage, Translations> = {
     settingsSound: 'Suara Bidak',
     soundOn: 'Aktif',
     soundOff: 'Mati',
+    settingsEvalBarSide: 'Posisi Bar Evaluasi',
+    evalSideLeft: 'Kiri',
+    evalSideRight: 'Kanan',
     settingsPgnFen: 'Impor / Ekspor PGN & FEN',
+    navEditPosition: 'Edit Posisi',
+    editPositionTitle: 'Edit posisi bidak & tentukan giliran jalan',
+    editTurnLabel: 'Tentukan Turn',
+    editTurnWhite: 'Giliran Putih',
+    editTurnBlack: 'Giliran Hitam',
+    editToolMove: 'Geser',
+    editToolErase: 'Hapus',
+    editClearBoard: 'Kosongkan',
+    editKingsOnly: 'Hanya Raja',
+    editStartPos: 'Posisi Awal',
+    editCastlingLabel: 'Rokade',
+    editApplyBtn: 'Terapkan Posisi',
+    editCancelBtn: 'Batal',
+    editFenLabel: 'FEN',
+    editErrKings: 'Posisi harus memiliki tepat 1 Raja Putih dan 1 Raja Hitam.',
+    editErrPawnRank: 'Pion tidak boleh berada di baris 1 atau baris 8.',
+    editErrOppInCheck: 'Raja lawan tidak boleh dalam posisi skak saat bukan gilirannya.',
+    editErrInvalidFen: 'Format FEN posisi catur tidak valid.',
+    editHint: 'Klik atau geser bidak di papan. Klik kanan petak untuk menghapus bidak.',
     navDonate: 'Donasi',
     donateModalTitle: 'Dukung CaturLab via SociaBuzz',
     donateModalDesc: 'Jika CaturLab membantu latihan pembukaan, trap, dan analisis Stockfish Anda, Anda dapat mendukung pengembangan aplikasi ini melalui SociaBuzz.',

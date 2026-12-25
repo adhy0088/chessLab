@@ -20,6 +20,7 @@ interface ChessBoardProps {
   highlights: SquareHighlight[];
   evalLine: EngineLine | null;
   showEvalBar: boolean;
+  evalBarPosition?: 'left' | 'right';
   lastMoveBadge?: {
     square: string;
     symbol: string;
@@ -32,6 +33,13 @@ interface ChessBoardProps {
   onToggleHighlight: (square: string, color: HighlightColor) => void;
   onClearAnnotations: () => void;
   onArrowClick?: (arrow: BoardArrow) => void;
+  editMode?: boolean;
+  editBoard?: Array<Array<{ type: 'p' | 'n' | 'b' | 'r' | 'q' | 'k'; color: 'w' | 'b' } | null>>;
+  editBrush?: 'move' | 'erase' | { type: 'p' | 'n' | 'b' | 'r' | 'q' | 'k'; color: 'w' | 'b' };
+  onEditClickSquare?: (square: string) => void;
+  onEditRightClickSquare?: (square: string) => void;
+  onEditMovePiece?: (from: string, to: string) => void;
+  onEditDeleteSquare?: (square: string) => void;
   lang?: AppLanguage;
 }
 
@@ -120,17 +128,26 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   highlights,
   evalLine,
   showEvalBar,
+  evalBarPosition = 'right',
   lastMoveBadge,
   onMove,
   onAddUserArrow,
   onToggleHighlight,
   onClearAnnotations,
   onArrowClick,
+  editMode = false,
+  editBoard,
+  editBrush = 'move',
+  onEditClickSquare,
+  onEditRightClickSquare,
+  onEditMovePiece,
+  onEditDeleteSquare,
   lang = 'en',
 }) => {
   const t = TRANSLATIONS[lang];
   const boardRef = useRef<HTMLDivElement>(null);
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
+  const editHadSelectedBeforeDownRef = useRef<boolean>(false);
   const [draggingPiece, setDraggingPiece] = useState<{
     from: string;
     type: 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
@@ -151,12 +168,21 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
 
   const palette = BOARD_THEMES[theme];
 
-  const chess = useMemo(() => new Chess(fen), [fen]);
-  const boardMatrix = useMemo(() => chess.board(), [chess]);
-  const inCheck = chess.inCheck();
+  const chess = useMemo(() => {
+    try {
+      return new Chess(fen);
+    } catch {
+      return new Chess();
+    }
+  }, [fen]);
+  const boardMatrix = useMemo(
+    () => (editMode && editBoard ? editBoard : chess.board()),
+    [chess, editBoard, editMode]
+  );
+  const inCheck = editMode ? false : chess.inCheck();
 
   const kingInCheckSquare = useMemo(() => {
-    if (!inCheck) return null;
+    if (editMode || !inCheck) return null;
     const turn = chess.turn();
     for (let r = 0; r < 8; r++) {
       for (let f = 0; f < 8; f++) {
@@ -167,17 +193,17 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       }
     }
     return null;
-  }, [inCheck, chess, boardMatrix]);
+  }, [editMode, inCheck, chess, boardMatrix]);
 
   const legalTargets = useMemo(() => {
-    if (!selectedSquare) return new Map<string, boolean>();
+    if (editMode || !selectedSquare) return new Map<string, boolean>();
     const map = new Map<string, boolean>();
     const moves = chess.moves({ square: selectedSquare as Square, verbose: true });
     for (const m of moves) {
       map.set(m.to, Boolean(m.captured));
     }
     return map;
-  }, [chess, selectedSquare]);
+  }, [chess, editMode, selectedSquare]);
 
   const getBoardCoordFromPoint = (clientX: number, clientY: number): { x: number; y: number } | null => {
     if (!boardRef.current) return null;
@@ -261,6 +287,46 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent, squareName: string) => {
+    if (editMode) {
+      if (e.button === 2) {
+        e.preventDefault();
+        setSelectedSquare(null);
+        onEditRightClickSquare?.(squareName);
+        return;
+      }
+      if (e.button !== 0) return;
+
+      const boardR = RANKS.indexOf(squareName[1]);
+      const boardF = FILES.indexOf(squareName[0]);
+      const piece = boardMatrix[boardR]?.[boardF] || null;
+
+      if (editBrush === 'move') {
+        if (selectedSquare && selectedSquare !== squareName) {
+          onEditMovePiece?.(selectedSquare, squareName);
+          setSelectedSquare(null);
+          return;
+        }
+        if (piece) {
+          editHadSelectedBeforeDownRef.current = selectedSquare === squareName;
+          setSelectedSquare(squareName);
+          setDraggingPiece({
+            from: squareName,
+            type: piece.type,
+            color: piece.color,
+            clientX: e.clientX,
+            clientY: e.clientY,
+          });
+          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        } else {
+          setSelectedSquare(null);
+        }
+      } else {
+        setSelectedSquare(null);
+        onEditClickSquare?.(squareName);
+      }
+      return;
+    }
+
     if (pendingPromotion) return;
 
     // Right click: draw arrow or highlight square
@@ -337,6 +403,22 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
+    if (editMode && draggingPiece) {
+      const targetSq = getSquareFromPoint(e.clientX, e.clientY);
+      const fromSq = draggingPiece.from;
+      setDraggingPiece(null);
+      if (!targetSq) {
+        onEditDeleteSquare?.(fromSq);
+        setSelectedSquare(null);
+      } else if (targetSq !== fromSq) {
+        onEditMovePiece?.(fromSq, targetSq);
+        setSelectedSquare(null);
+      } else if (editHadSelectedBeforeDownRef.current) {
+        setSelectedSquare(null);
+      }
+      return;
+    }
+
     if (rightDragStart) {
       const targetSq = getSquareFromPoint(e.clientX, e.clientY);
       if (targetSq) {
@@ -483,7 +565,11 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const promotionPieceOptions: Array<'q' | 'r' | 'b' | 'n'> = ['q', 'r', 'b', 'n'];
 
   return (
-    <div className="flex items-stretch gap-2 sm:gap-2.5 w-full select-none">
+    <div
+      className={`flex items-stretch gap-2 sm:gap-2.5 w-full select-none ${
+        evalBarPosition === 'right' ? 'flex-row-reverse' : 'flex-row'
+      }`}
+    >
       {/* Lichess-style Vertical Evaluation Bar */}
       {showEvalBar && (
         <div
@@ -536,7 +622,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       {/* Main 8x8 Interactive Board */}
       <div
         ref={boardRef}
-        className="relative flex-1 aspect-square rounded-[3px] overflow-hidden shadow-[0_10px_28px_rgba(0,0,0,0.45)] border border-[#3a3733] touch-none"
+        className={`relative flex-1 aspect-square rounded-[3px] overflow-hidden shadow-[0_10px_28px_rgba(0,0,0,0.45)] border touch-none ${
+          editMode ? 'border-[#e0a838] ring-1 ring-[#e0a838]/40' : 'border-[#3a3733]'
+        }`}
         onContextMenu={(e) => e.preventDefault()}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -548,15 +636,19 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               const boardR = RANKS.indexOf(rank);
               const boardF = FILES.indexOf(file);
               const isLight = (boardR + boardF) % 2 === 0;
-              const piece = boardMatrix[boardR][boardF];
+              const piece = boardMatrix[boardR]?.[boardF] || null;
 
               const isLastMove =
-                lastMove && (lastMove.from === squareName || lastMove.to === squareName);
+                !editMode &&
+                lastMove &&
+                (lastMove.from === squareName || lastMove.to === squareName);
               const isSelected = selectedSquare === squareName;
-              const isCaptureTarget = legalTargets.get(squareName) === true;
-              const isQuietTarget = legalTargets.get(squareName) === false;
-              const isCheckKing = kingInCheckSquare === squareName;
-              const squareHighlight = highlights.find((h) => h.square === squareName);
+              const isCaptureTarget = !editMode && legalTargets.get(squareName) === true;
+              const isQuietTarget = !editMode && legalTargets.get(squareName) === false;
+              const isCheckKing = !editMode && kingInCheckSquare === squareName;
+              const squareHighlight = editMode
+                ? undefined
+                : highlights.find((h) => h.square === squareName);
 
               let bgColor = isLight ? palette.light : palette.dark;
               if (isLastMove || isSelected) {
@@ -651,7 +743,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   )}
 
                   {/* Move Classification Outline on Destination Square */}
-                  {lastMoveBadge && lastMoveBadge.square === squareName && (
+                  {!editMode && lastMoveBadge && lastMoveBadge.square === squareName && (
                     <div
                       className="absolute inset-0 z-40 pointer-events-none"
                       style={{
@@ -666,29 +758,31 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         </div>
 
         {/* SVG Arrow Overlay (Gray Book + Strategy + Lichess Engine + User Annotations) */}
-        <svg
-          viewBox="0 0 8 8"
-          className="absolute inset-0 w-full h-full pointer-events-none z-30"
-          aria-hidden="true"
-        >
-          {sortedArrows.map((arrow, idx) =>
-            renderArrow(arrow, `${arrow.layer}-${arrow.from}-${arrow.to}-${idx}`)
-          )}
-          {rightDragStart &&
-            rightDragCurrent &&
-            rightDragCurrent !== rightDragStart.square &&
-            renderArrow(
-              {
-                from: rightDragStart.square,
-                to: rightDragCurrent,
-                color: USER_ARROW_HEX[rightDragStart.color],
-                opacity: 0.72,
-                width: 0.11,
-                layer: 'user',
-              },
-              'right-drag-preview'
+        {!editMode && (
+          <svg
+            viewBox="0 0 8 8"
+            className="absolute inset-0 w-full h-full pointer-events-none z-30"
+            aria-hidden="true"
+          >
+            {sortedArrows.map((arrow, idx) =>
+              renderArrow(arrow, `${arrow.layer}-${arrow.from}-${arrow.to}-${idx}`)
             )}
-        </svg>
+            {rightDragStart &&
+              rightDragCurrent &&
+              rightDragCurrent !== rightDragStart.square &&
+              renderArrow(
+                {
+                  from: rightDragStart.square,
+                  to: rightDragCurrent,
+                  color: USER_ARROW_HEX[rightDragStart.color],
+                  opacity: 0.72,
+                  width: 0.11,
+                  layer: 'user',
+                },
+                'right-drag-preview'
+              )}
+          </svg>
+        )}
 
         {/* Pawn Promotion Picker Overlay */}
         {pendingPromotion && (

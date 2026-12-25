@@ -13,6 +13,17 @@ import {
 } from './components/MoveListPanel';
 import { DonateModal } from './components/DonateModal';
 import { PgnFenModal } from './components/PgnFenModal';
+import {
+  createEmptyGrid,
+  createKingsOnlyGrid,
+  fenToEditorState,
+  PositionEditorPanel,
+  validateEditorState,
+  type EditorBrush,
+  type EditorCastling,
+  type EditorState,
+  type PieceColor,
+} from './components/PositionEditorPanel';
 import { lookupOpeningBook, normalizeFenKey, OPENING_PRESETS } from './data/openings';
 import { analyzePositionStrategy } from './utils/bookStrategy';
 import {
@@ -62,6 +73,7 @@ interface StoredPrefs {
   language: AppLanguage;
   theme: BoardColorTheme;
   soundEnabled: boolean;
+  evalBarPosition: 'left' | 'right';
   showBookArrows: boolean;
   showEngineArrows: boolean;
   showStrategyArrows: boolean;
@@ -80,6 +92,7 @@ function loadPrefs(): StoredPrefs {
     language: 'en',
     theme: 'brown',
     soundEnabled: true,
+    evalBarPosition: 'right',
     showBookArrows: true,
     showEngineArrows: true,
     showStrategyArrows: false,
@@ -100,6 +113,7 @@ function loadPrefs(): StoredPrefs {
       ...defaults,
       ...parsed,
       language: parsed.language === 'id' ? 'id' : 'en',
+      evalBarPosition: parsed.evalBarPosition === 'left' ? 'left' : 'right',
       engineStepPct:
         typeof parsed.engineStepPct === 'number' &&
         parsed.engineStepPct >= 10 &&
@@ -124,12 +138,16 @@ function loadPrefs(): StoredPrefs {
 }
 
 function createRootNode(fen = INITIAL_FEN): MoveNode {
+  const parts = fen.trim().split(/\s+/);
+  const turn = parts[1] === 'b' ? 'b' : 'w';
+  const fullmove = Math.max(1, parseInt(parts[5] || '1', 10) || 1);
+  const ply = (fullmove - 1) * 2 + (turn === 'b' ? 1 : 0);
   return {
     id: 'root',
     fen,
     san: null,
     uci: null,
-    ply: 0,
+    ply,
     parentId: null,
     childrenIds: [],
   };
@@ -287,6 +305,7 @@ export function App() {
   const t = TRANSLATIONS[language];
   const [theme, setTheme] = useState<BoardColorTheme>(initialPrefs.theme);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(initialPrefs.soundEnabled);
+  const [evalBarPosition, setEvalBarPosition] = useState<'left' | 'right'>(initialPrefs.evalBarPosition);
   const [engineEnabled, setEngineEnabled] = useState<boolean>(true);
   const [multiPv, setMultiPv] = useState<number>(initialPrefs.multiPv);
   const [targetDepth, setTargetDepth] = useState<number>(initialPrefs.targetDepth);
@@ -299,6 +318,11 @@ export function App() {
   const [donateModalOpen, setDonateModalOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const settingsMenuRef = useRef<HTMLDivElement>(null);
+
+  // Position editor state (edit pieces & set White/Black turn)
+  const [editMode, setEditMode] = useState<boolean>(false);
+  const [editorState, setEditorState] = useState<EditorState>(() => fenToEditorState(INITIAL_FEN));
+  const [editorBrush, setEditorBrush] = useState<EditorBrush>('move');
 
   // Interactive hover, bookmark & permanent vision arrow state
   const [bookmarkedIds, setBookmarkedIds] = useState<string[]>(initialPrefs.bookmarkedOpenings);
@@ -336,6 +360,7 @@ export function App() {
         language,
         theme,
         soundEnabled,
+        evalBarPosition,
         showBookArrows,
         showEngineArrows,
         showStrategyArrows,
@@ -356,6 +381,7 @@ export function App() {
     language,
     theme,
     soundEnabled,
+    evalBarPosition,
     showBookArrows,
     showEngineArrows,
     showStrategyArrows,
@@ -1187,6 +1213,7 @@ export function App() {
         parentId = nid;
       }
 
+      setEditMode(false);
       setNodes(newNodes);
       setNextIdCounter(idCounter);
       setCurrentNodeId(parentId);
@@ -1207,6 +1234,7 @@ export function App() {
 
   const handleResetBoard = useCallback(() => {
     setReviewQueue(null);
+    setEditMode(false);
     setNodes({ root: createRootNode() });
     setCurrentNodeId('root');
     setNextIdCounter(1);
@@ -1241,11 +1269,16 @@ export function App() {
     (fen: string): string | null => {
       try {
         const chess = new Chess(fen);
+        setReviewQueue(null);
+        setEditMode(false);
         setNodes({ root: createRootNode(chess.fen()) });
         setCurrentNodeId('root');
         setNextIdCounter(1);
         setUserArrows([]);
         setHighlights([]);
+        setPinnedStrategy(null);
+        setActiveGpsMultipv(null);
+        setSelectedArrowGoal(null);
         return null;
       } catch {
         return t.invalidFen;
@@ -1253,6 +1286,132 @@ export function App() {
     },
     [t.invalidFen]
   );
+
+  // Position Editor handlers
+  const handleToggleEditMode = useCallback(() => {
+    setEditMode((prev) => {
+      if (!prev) {
+        setReviewQueue(null);
+        setEditorState(fenToEditorState(currentFen));
+        setEditorBrush('move');
+        return true;
+      }
+      return false;
+    });
+  }, [currentFen]);
+
+  const sqToCoords = (sq: string): { r: number; f: number } | null => {
+    const f = 'abcdefgh'.indexOf(sq[0]);
+    const r = '87654321'.indexOf(sq[1]);
+    if (f < 0 || r < 0) return null;
+    return { r, f };
+  };
+
+  const handleEditClickSquare = useCallback(
+    (sq: string) => {
+      const coords = sqToCoords(sq);
+      if (!coords) return;
+      setEditorState((prev) => {
+        const nextGrid = prev.grid.map((row) => [...row]);
+        if (editorBrush === 'erase') {
+          nextGrid[coords.r][coords.f] = null;
+        } else if (typeof editorBrush === 'object') {
+          const existing = nextGrid[coords.r][coords.f];
+          if (existing && existing.type === editorBrush.type && existing.color === editorBrush.color) {
+            nextGrid[coords.r][coords.f] = null;
+          } else {
+            nextGrid[coords.r][coords.f] = { ...editorBrush };
+          }
+        }
+        return { ...prev, grid: nextGrid };
+      });
+    },
+    [editorBrush]
+  );
+
+  const handleEditRightClickSquare = useCallback((sq: string) => {
+    const coords = sqToCoords(sq);
+    if (!coords) return;
+    setEditorState((prev) => {
+      const nextGrid = prev.grid.map((row) => [...row]);
+      nextGrid[coords.r][coords.f] = null;
+      return { ...prev, grid: nextGrid };
+    });
+  }, []);
+
+  const handleEditMovePiece = useCallback((from: string, to: string) => {
+    const fromC = sqToCoords(from);
+    const toC = sqToCoords(to);
+    if (!fromC || !toC || (fromC.r === toC.r && fromC.f === toC.f)) return;
+    setEditorState((prev) => {
+      const moving = prev.grid[fromC.r][fromC.f];
+      if (!moving) return prev;
+      const nextGrid = prev.grid.map((row) => [...row]);
+      nextGrid[toC.r][toC.f] = moving;
+      nextGrid[fromC.r][fromC.f] = null;
+      return { ...prev, grid: nextGrid };
+    });
+  }, []);
+
+  const handleEditDeleteSquare = useCallback((sq: string) => {
+    const coords = sqToCoords(sq);
+    if (!coords) return;
+    setEditorState((prev) => {
+      const nextGrid = prev.grid.map((row) => [...row]);
+      nextGrid[coords.r][coords.f] = null;
+      return { ...prev, grid: nextGrid };
+    });
+  }, []);
+
+  const handleEditChangeTurn = useCallback((turn: PieceColor) => {
+    setEditorState((prev) => ({ ...prev, turn }));
+  }, []);
+
+  const handleEditToggleCastling = useCallback((key: keyof EditorCastling) => {
+    setEditorState((prev) => ({
+      ...prev,
+      castling: { ...prev.castling, [key]: !prev.castling[key] },
+    }));
+  }, []);
+
+  const handleEditSetStartPos = useCallback(() => {
+    setEditorState(fenToEditorState(INITIAL_FEN));
+  }, []);
+
+  const handleEditSetKingsOnly = useCallback(() => {
+    setEditorState((prev) => ({
+      ...prev,
+      grid: createKingsOnlyGrid(),
+      castling: { K: false, Q: false, k: false, q: false },
+    }));
+  }, []);
+
+  const handleEditClearBoard = useCallback(() => {
+    setEditorState((prev) => ({
+      ...prev,
+      grid: createEmptyGrid(),
+      castling: { K: false, Q: false, k: false, q: false },
+    }));
+  }, []);
+
+  const handleEditLoadFenDraft = useCallback((fenStr: string): boolean => {
+    try {
+      const parsed = new Chess(fenStr.trim());
+      setEditorState(fenToEditorState(parsed.fen()));
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const handleEditApply = useCallback(() => {
+    const res = validateEditorState(editorState, language);
+    if (!res.valid) return;
+    setTargetOpeningId(null);
+    setPinnedStrategy(null);
+    handleImportFen(res.fen);
+    playChessSound('move', soundEnabled);
+  }, [editorState, handleImportFen, language, soundEnabled]);
 
   const handleImportPgn = useCallback(
     (pgn: string): string | null => {
@@ -1291,6 +1450,7 @@ export function App() {
           parentId = nid;
         }
 
+        setEditMode(false);
         setNodes(newNodes);
         setNextIdCounter(idCounter);
         setCurrentNodeId(parentId);
@@ -1346,15 +1506,19 @@ export function App() {
         return;
       }
       if (e.key === 'ArrowLeft') {
+        if (editMode) return;
         e.preventDefault();
         handlePrev();
       } else if (e.key === 'ArrowRight') {
+        if (editMode) return;
         e.preventDefault();
         handleNext();
       } else if (e.key === 'Home') {
+        if (editMode) return;
         e.preventDefault();
         handleFirst();
       } else if (e.key === 'End') {
+        if (editMode) return;
         e.preventDefault();
         handleLast();
       } else if (e.key === 'f' || e.key === 'F') {
@@ -1364,7 +1528,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [donateModalOpen, handleFirst, handleLast, handleNext, handlePrev, pgnModalOpen]);
+  }, [donateModalOpen, editMode, handleFirst, handleLast, handleNext, handlePrev, pgnModalOpen]);
 
   // User right-click arrows & highlights
   const handleAddUserArrow = useCallback((from: string, to: string, color: HighlightColor) => {
@@ -1847,34 +2011,58 @@ export function App() {
           CaturLab
         </button>
 
-        {/* Zone 2: 4 concise single-line nav links */}
+        {/* Zone 2: 5 concise single-line nav links */}
         <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#b5b0a8]">
           <button
             type="button"
-            onClick={() => setLeftMode('repertoire')}
+            onClick={() => {
+              setEditMode(false);
+              setLeftMode('repertoire');
+            }}
             className={`hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              leftMode === 'repertoire' ? 'text-white underline underline-offset-8 decoration-[#e0a838]' : ''
+              !editMode && leftMode === 'repertoire'
+                ? 'text-white underline underline-offset-8 decoration-[#e0a838]'
+                : ''
             }`}
           >
             {t.navOpenings}
           </button>
           <button
             type="button"
-            onClick={() => setLeftMode('explorer')}
+            onClick={() => {
+              setEditMode(false);
+              setLeftMode('explorer');
+            }}
             className={`hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              leftMode === 'explorer' ? 'text-white underline underline-offset-8 decoration-[#9aa0a6]' : ''
+              !editMode && leftMode === 'explorer'
+                ? 'text-white underline underline-offset-8 decoration-[#9aa0a6]'
+                : ''
             }`}
           >
             {t.navAnalysis}
           </button>
           <button
             type="button"
-            onClick={() => setLeftMode('strategy')}
+            onClick={() => {
+              setEditMode(false);
+              setLeftMode('strategy');
+            }}
             className={`hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              leftMode === 'strategy' ? 'text-white underline underline-offset-8 decoration-[#9aa0a6]' : ''
+              !editMode && leftMode === 'strategy'
+                ? 'text-white underline underline-offset-8 decoration-[#9aa0a6]'
+                : ''
             }`}
           >
             {t.navStrategy}
+          </button>
+          <button
+            type="button"
+            onClick={handleToggleEditMode}
+            className={`hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              editMode ? 'text-[#f5cf76] underline underline-offset-8 decoration-[#e0a838]' : ''
+            }`}
+          >
+            {t.navEditPosition}
           </button>
           <button
             type="button"
@@ -1973,8 +2161,8 @@ export function App() {
                 </div>
               </div>
 
-              {/* Sound toggle */}
-              <div className="pt-2 border-t border-[#32302b]">
+              {/* Sound & Eval Bar Side toggles */}
+              <div className="pt-2 border-t border-[#32302b] space-y-2">
                 <button
                   type="button"
                   onClick={() => setSoundEnabled((s) => !s)}
@@ -1992,6 +2180,29 @@ export function App() {
                     {soundEnabled ? t.soundOn : t.soundOff}
                   </span>
                 </button>
+
+                <div className="space-y-1">
+                  <div className="text-[11px] font-medium text-[#9b968e]">{t.settingsEvalBarSide}</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(['left', 'right'] as const).map((side) => {
+                      const active = evalBarPosition === side;
+                      return (
+                        <button
+                          key={side}
+                          type="button"
+                          onClick={() => setEvalBarPosition(side)}
+                          className={`px-2 py-1.5 rounded-[3px] border text-[11px] transition-colors cursor-pointer text-center ${
+                            active
+                              ? 'bg-[#33312c] border-[#e0a838] text-white font-medium'
+                              : 'bg-[#1a1917] border-[#32302b] text-[#b8b3ab] hover:border-[#63605a] hover:text-white'
+                          }`}
+                        >
+                          {side === 'left' ? t.evalSideLeft : t.evalSideRight}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
               {/* PGN / FEN Modal trigger */}
@@ -2025,11 +2236,11 @@ export function App() {
         </div>
       </header>
 
-      {/* Main 3-Column Lichess-style Analysis Workspace */}
+      {/* Main 3-Column Analysis Workspace: Board on Left, Engine & Opening Panels on Right */}
       <main className="flex-1 w-full max-w-[1460px] mx-auto px-3 sm:px-5 lg:px-6 py-4 lg:py-5">
-        <div className="grid grid-cols-1 lg:grid-cols-[276px_minmax(0,1fr)_344px] xl:grid-cols-[296px_minmax(0,1fr)_368px] gap-4 lg:gap-5 items-start">
-          {/* LEFT COLUMN: Opening Explorer & Dynamic Book Strategy */}
-          <aside className="order-2 lg:order-1 w-full">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_336px_272px] xl:grid-cols-[minmax(0,1fr)_368px_296px] gap-4 lg:gap-5 items-start">
+          {/* RIGHT OUTER COLUMN (moved from left): Opening Explorer & Dynamic Book Strategy */}
+          <aside className="order-2 lg:order-3 w-full">
             <OpeningPanel
               lang={language}
               mode={leftMode}
@@ -2070,8 +2281,8 @@ export function App() {
             />
           </aside>
 
-          {/* CENTER FOCAL ANCHOR: Interactive Chessboard + Eval Bar */}
-          <section className="order-1 lg:order-2 flex flex-col items-center w-full">
+          {/* LEFT FOCAL ANCHOR: Interactive Chessboard + Eval Bar (+ Inline Position Editor) */}
+          <section className="order-1 lg:order-1 flex flex-col items-center lg:items-start w-full">
             <div className="w-full max-w-[660px]">
               {/* Single-row horizontally scrollable move strip (appears right-to-left) */}
               <div className="mb-2">
@@ -2112,27 +2323,57 @@ export function App() {
                 arrows={composedArrows}
                 highlights={combinedHighlights}
                 evalLine={stableEvalLine}
-                showEvalBar={true}
+                showEvalBar={!editMode}
+                evalBarPosition={evalBarPosition}
                 lastMoveBadge={lastMoveBadge}
                 onMove={handleMove}
                 onAddUserArrow={handleAddUserArrow}
                 onToggleHighlight={handleToggleHighlight}
                 onClearAnnotations={handleClearAnnotations}
                 onArrowClick={handleArrowClick}
+                editMode={editMode}
+                editBoard={editorState.grid}
+                editBrush={editorBrush}
+                onEditClickSquare={handleEditClickSquare}
+                onEditRightClickSquare={handleEditRightClickSquare}
+                onEditMovePiece={handleEditMovePiece}
+                onEditDeleteSquare={handleEditDeleteSquare}
               />
 
-              {/* Navigation Toolbar moved directly below the chessboard */}
-              <div className="mt-2.5">
-                <BoardNavBar
-                  lang={language}
-                  onFlipBoard={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
-                  onResetBoard={handleResetBoard}
-                  onPrev={handlePrev}
-                  onNext={handleNext}
-                  onFirst={handleFirst}
-                  onLast={handleLast}
-                />
-              </div>
+              {editMode ? (
+                <div className="mt-2.5">
+                  <PositionEditorPanel
+                    lang={language}
+                    editorState={editorState}
+                    brush={editorBrush}
+                    onChangeBrush={setEditorBrush}
+                    onChangeTurn={handleEditChangeTurn}
+                    onToggleCastling={handleEditToggleCastling}
+                    onSetStartPos={handleEditSetStartPos}
+                    onSetKingsOnly={handleEditSetKingsOnly}
+                    onClearBoard={handleEditClearBoard}
+                    onFlipBoard={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
+                    onLoadFenDraft={handleEditLoadFenDraft}
+                    onApply={handleEditApply}
+                    onCancel={() => setEditMode(false)}
+                  />
+                </div>
+              ) : (
+                <>
+                  {/* Navigation Toolbar directly below the chessboard */}
+                  <div className="mt-2.5">
+                    <BoardNavBar
+                      lang={language}
+                      editMode={editMode}
+                      onFlipBoard={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
+                      onResetBoard={handleResetBoard}
+                      onToggleEditMode={handleToggleEditMode}
+                      onPrev={handlePrev}
+                      onNext={handleNext}
+                      onFirst={handleFirst}
+                      onLast={handleLast}
+                    />
+                  </div>
 
               {/* Compact Board Footer: non-wrapping status row, static legend row & fixed-height Goal box */}
               <div className="mt-2.5 flex flex-col gap-1.5 text-xs text-[#9c978f]">
@@ -2247,11 +2488,13 @@ export function App() {
                   )}
                 </div>
               </div>
+                </>
+              )}
             </div>
           </section>
 
-          {/* RIGHT COLUMN: Stockfish Engine Panel & Branching Move List */}
-          <aside className="order-3 flex flex-col gap-3.5 w-full lg:h-[680px]">
+          {/* RIGHT INNER COLUMN: Stockfish Engine Panel & Branching Move List */}
+          <aside className="order-3 lg:order-2 flex flex-col gap-3.5 w-full lg:h-[680px]">
             <EnginePanel
               lang={language}
               playerSide={orientation}
