@@ -8,7 +8,6 @@ interface UseStockfishOptions {
   enabled: boolean;
   multiPv: number;
   targetDepth: number;
-  engineStepPct?: number;
   lang?: AppLanguage;
 }
 
@@ -89,7 +88,6 @@ export function useStockfish({
   enabled,
   multiPv,
   targetDepth,
-  engineStepPct = 70,
   lang = 'en',
 }: UseStockfishOptions): {
   state: EngineState;
@@ -100,8 +98,6 @@ export function useStockfish({
   const linesMapRef = useRef<Map<number, EngineLine>>(new Map());
   const readyRef = useRef<boolean>(false);
   const pendingSearchRef = useRef<boolean>(false);
-  const stepPctRef = useRef<number>(engineStepPct);
-  stepPctRef.current = engineStepPct;
   const langRef = useRef<AppLanguage>(lang);
 
   const [state, setState] = useState<EngineState>({
@@ -119,7 +115,7 @@ export function useStockfish({
   });
 
   const startSearch = useCallback(
-    (targetFen: string, mpv: number, depth: number, stepPct: number) => {
+    (targetFen: string, mpv: number, depth: number) => {
       const worker = workerRef.current;
       if (!worker || !readyRef.current) {
         pendingSearchRef.current = true;
@@ -164,23 +160,15 @@ export function useStockfish({
       activeFenRef.current = targetFen;
       linesMapRef.current.clear();
 
-      const clampedStep = Math.max(10, Math.min(100, Math.round(stepPct)));
-      const skillLevel = Math.max(0, Math.min(20, Math.round((clampedStep / 100) * 20)));
-
       worker.postMessage('stop');
       worker.postMessage(`setoption name MultiPV value ${mpv}`);
-      worker.postMessage(`setoption name Skill Level value ${skillLevel}`);
+      worker.postMessage('setoption name Skill Level value 20');
       worker.postMessage('setoption name UCI_ShowWDL value true');
       worker.postMessage(`position fen ${targetFen}`);
-      if (clampedStep >= 100) {
-        if (depth >= 28) {
-          worker.postMessage('go infinite');
-        } else {
-          worker.postMessage(`go depth ${depth}`);
-        }
+      if (depth >= 28) {
+        worker.postMessage('go infinite');
       } else {
-        const scaledDepth = Math.max(4, Math.round((depth * clampedStep) / 100));
-        worker.postMessage(`go depth ${scaledDepth}`);
+        worker.postMessage(`go depth ${depth}`);
       }
 
       setState((prev) => ({
@@ -230,7 +218,7 @@ export function useStockfish({
           setState((prev) => ({ ...prev, ready: true, error: null }));
           if (pendingSearchRef.current) {
             pendingSearchRef.current = false;
-            startSearch(activeFenRef.current, multiPv, targetDepth, stepPctRef.current);
+            startSearch(activeFenRef.current, multiPv, targetDepth);
           }
           return;
         }
@@ -342,11 +330,11 @@ export function useStockfish({
     }
 
     const timer = window.setTimeout(() => {
-      startSearch(fen, multiPv, targetDepth, engineStepPct);
+      startSearch(fen, multiPv, targetDepth);
     }, 60);
 
     return () => window.clearTimeout(timer);
-  }, [fen, enabled, multiPv, targetDepth, engineStepPct, startSearch]);
+  }, [fen, enabled, multiPv, targetDepth, startSearch]);
 
   const restart = useCallback(() => {
     bootWorker();

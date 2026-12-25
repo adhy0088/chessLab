@@ -405,11 +405,11 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     const p3y = lineEndY - perpY * (headWidth / 2);
 
     const opacity = arrow.opacity ?? 0.85;
-    const isTipLabel = Boolean(
+    const isCompactNumberLabel = Boolean(
       arrow.label && (arrow.layer === 'vision' || /^(?:#?\d+|v\d+!?)$/i.test(arrow.label))
     );
-    const badgeX = isTipLabel ? ex : sx + (lineEndX - sx) * 0.5;
-    const badgeY = isTipLabel ? ey : sy + (lineEndY - sy) * 0.5;
+    const badgeX = sx + (lineEndX - sx) * 0.5;
+    const badgeY = sy + (lineEndY - sy) * 0.5;
     const labelWidth = arrow.label ? Math.max(0.56, arrow.label.length * 0.125 + 0.18) : 0.56;
     const tipFillColor =
       arrow.color === '#e09648' || arrow.color === '#d98236' || arrow.color === '#d98a36'
@@ -433,7 +433,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
           />
           <polygon points={`${p1x},${p1y} ${p2x},${p2y} ${p3x},${p3y}`} fill={arrow.color} />
         </g>
-        {arrow.label && isTipLabel && (
+        {arrow.label && isCompactNumberLabel && (
           <text
             x={badgeX}
             y={badgeY}
@@ -444,14 +444,14 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             fontFamily="'JetBrains Mono', monospace"
             fill={tipFillColor}
             stroke="#141311"
-            strokeWidth={0.058}
+            strokeWidth={0.068}
             strokeLinejoin="round"
             style={{ paintOrder: 'stroke', pointerEvents: 'none' }}
           >
             {arrow.label}
           </text>
         )}
-        {arrow.label && !isTipLabel && (
+        {arrow.label && !isCompactNumberLabel && (
           <g transform={`translate(${badgeX}, ${badgeY})`} style={{ pointerEvents: 'none' }}>
             <rect
               x={-labelWidth / 2}
@@ -488,7 +488,11 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       {showEvalBar && (
         <div
           className="relative w-6 sm:w-7 shrink-0 rounded-[3px] overflow-hidden border border-[#3a3733] bg-[#2a2825] flex flex-col justify-between"
-          title={`${t.evalTitle}: ${evalData.label} (${t.white})`}
+          title={`${t.evalTitle}: ${evalData.label} · ${
+            evalLine && Math.abs(evalLine.scoreValue) < 15 && evalLine.scoreType === 'cp'
+              ? t.evalBalanced
+              : t.evalAdvantage(evalData.whiteWinning ? t.white : t.black)
+          }`}
           aria-label={`${t.evalTitle} ${evalData.label}`}
         >
           {/* White background portion anchored via transform */}

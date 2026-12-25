@@ -98,6 +98,9 @@ interface OpeningPanelProps {
   onToggleTrapGps: () => void;
   allowTrapInaccuracy: boolean;
   onToggleAllowTrapInaccuracy: () => void;
+  playerSide: 'white' | 'black';
+  strategyFocusMode: 'bottom' | 'white' | 'black';
+  onChangeStrategyFocus: (mode: 'bottom' | 'white' | 'black') => void;
 }
 
 function getTrapLevelMeta(level: TrapLevel | undefined, t: Translations) {
@@ -152,9 +155,14 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
   onToggleTrapGps,
   allowTrapInaccuracy,
   onToggleAllowTrapInaccuracy,
+  playerSide,
+  strategyFocusMode,
+  onChangeStrategyFocus,
 }) => {
   const t = TRANSLATIONS[lang];
+  const isMyTurn = currentTurn === (playerSide === 'white' ? 'w' : 'b');
   const [familyFilter, setFamilyFilter] = useState<'all' | 'saved' | 'gambit' | 'trap' | 'd4' | 'flank'>('trap');
+  const [sideFilter, setSideFilter] = useState<'all' | 'white' | 'black'>('all');
   const [query, setQuery] = useState('');
   const [goalsExpanded, setGoalsExpanded] = useState(true);
   const [trapGoalsExpanded, setTrapGoalsExpanded] = useState(true);
@@ -206,6 +214,7 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
   const filteredPresets = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = OPENING_PRESETS.filter((p) => {
+      if (sideFilter !== 'all' && p.side !== sideFilter) return false;
       if (familyFilter === 'saved' && !bookmarkedIds.includes(p.id)) return false;
       if (familyFilter === 'gambit' && !isPresetGambit(p)) return false;
       if (familyFilter === 'trap' && !p.isTrap) return false;
@@ -240,7 +249,7 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
       if (idxB !== -1) return 1;
       return 0;
     });
-  }, [bookmarkedIds, familyFilter, query]);
+  }, [bookmarkedIds, familyFilter, query, sideFilter]);
 
   return (
     <div className="bg-[#262421] border border-[#383632] rounded-[4px] flex flex-col overflow-hidden h-[580px] lg:h-[680px]">
@@ -362,7 +371,9 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
                         {lvl.label}
                       </span>
                     )}
-                    <span className="text-[10px] font-mono text-[#8e8981]">{preset.eco}</span>
+                    <span className="text-[10px] font-mono text-[#8e8981]">
+                      {preset.eco} · {preset.side === 'white' ? t.white : t.black}
+                    </span>
                     {isActive && <Check className="w-3 h-3 text-[#e8b84f]" />}
                   </div>
                 </button>
@@ -388,6 +399,12 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
               : 'border-[#4a3e28] bg-[#262016]'
           }`}
         >
+          {!isMyTurn && (
+            <div className="px-2 py-1 rounded-[3px] bg-[#1e1c18] border border-[#3d3322] text-[10.5px] text-[#b8a57e] flex items-center gap-1.5 mb-1.5">
+              <span className="w-2 h-2 rounded-full bg-[#8f826d] shrink-0" />
+              <span>{t.opponentTurnNotice}</span>
+            </div>
+          )}
           {/* Header Row: Trap Name, Level Badge, GPS Toggle, Unpin */}
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
@@ -656,6 +673,12 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
         </div>
       ) : targetOpeningStatus ? (
         <div className="px-3 py-2 border-b border-[#4a3e28] bg-[#29231a] space-y-2 shrink-0 max-h-[268px] overflow-y-auto">
+          {!isMyTurn && (
+            <div className="px-2 py-1 rounded-[3px] bg-[#1e1c18] border border-[#3d3322] text-[10.5px] text-[#b8a57e] flex items-center gap-1.5 mb-1.5">
+              <span className="w-2 h-2 rounded-full bg-[#8f826d] shrink-0" />
+              <span>{t.opponentTurnNotice}</span>
+            </div>
+          )}
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 text-[11px] text-[#e8b84f] font-medium">
@@ -1075,9 +1098,11 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
           {strategy.suggestions.length > 0 && (
             <div className="p-3 bg-[#1e1d1a]">
               <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] font-semibold text-[#c5c1b9] flex items-center gap-1.5">
-                  <Compass className="w-3.5 h-3.5 text-[#9aa0a6]" />
-                  {t.posStrategyHint}
+                <span className="text-[11px] font-semibold text-[#c5c1b9] flex items-center gap-1.5 min-w-0 truncate">
+                  <Compass className="w-3.5 h-3.5 text-[#9aa0a6] shrink-0" />
+                  <span className="truncate">
+                    {t.posStrategyHint} ({strategy.analyzedSide === 'w' ? t.white : t.black})
+                  </span>
                 </span>
                 <button
                   type="button"
@@ -1127,6 +1152,49 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
           className="flex-1 overflow-y-auto p-3 space-y-3"
           onMouseLeave={() => onHoverStrategy(null)}
         >
+          {/* Strategy Side Focus Switcher (tracks Bottom pieces by default) */}
+          <div className="space-y-1.5 pb-2.5 border-b border-[#34322e]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10.5px] font-medium text-[#9b968e] shrink-0">
+                {t.strategyFocusLabel}
+              </span>
+              <div className="flex items-center gap-1 bg-[#1b1a17] p-0.5 rounded-[3px] border border-[#32302b]">
+                {(
+                  [
+                    {
+                      id: 'bottom',
+                      label: t.strategyFocusBottom(playerSide === 'white' ? t.white : t.black),
+                    },
+                    { id: 'white', label: t.white },
+                    { id: 'black', label: t.black },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onChangeStrategyFocus(opt.id)}
+                    className={`px-2 py-0.5 rounded-[2px] text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      strategyFocusMode === opt.id
+                        ? 'bg-[#3c3934] text-white'
+                        : 'text-[#8e8981] hover:text-[#dad6ce]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {strategy.isPreparation && (
+              <div className="px-2 py-1 rounded-[3px] bg-[#1e1d19] border border-[#3a362c] text-[10.5px] text-[#cbb686]">
+                {t.strategyPrepNotice(
+                  strategy.analyzedSide === 'w' ? t.white : t.black,
+                  currentTurn === 'w' ? t.white : t.black
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Positional Context Summary */}
           <div className="space-y-1.5 pb-2.5 border-b border-[#34322e]">
             <div className="text-[11px] text-[#9b968e]">
@@ -1195,20 +1263,29 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
             })}
           </div>
 
-          {/* Dual-side strategic plans */}
+          {/* Dual-side strategic plans (bottom side shown first) */}
           <div className="pt-2 border-t border-[#34322e] space-y-2.5">
-            <div>
-              <h3 className="text-[11px] font-semibold text-[#edeae2] mb-0.5">
-                {t.whitePlan}
-              </h3>
-              <p className="text-[11px] text-[#a5a098] leading-relaxed">{strategy.whitePlan}</p>
-            </div>
-            <div>
-              <h3 className="text-[11px] font-semibold text-[#c6c2ba] mb-0.5">
-                {t.blackPlan}
-              </h3>
-              <p className="text-[11px] text-[#a5a098] leading-relaxed">{strategy.blackPlan}</p>
-            </div>
+            {(playerSide === 'black'
+              ? ([
+                  { side: 'black', heading: `${t.blackPlan} · ${t.yourSideTag}`, text: strategy.blackPlan },
+                  { side: 'white', heading: t.whitePlan, text: strategy.whitePlan },
+                ] as const)
+              : ([
+                  { side: 'white', heading: `${t.whitePlan} · ${t.yourSideTag}`, text: strategy.whitePlan },
+                  { side: 'black', heading: t.blackPlan, text: strategy.blackPlan },
+                ] as const)
+            ).map((plan) => (
+              <div key={plan.side}>
+                <h3
+                  className={`text-[11px] font-semibold mb-0.5 ${
+                    plan.side === playerSide ? 'text-[#edeae2]' : 'text-[#b8b3aa]'
+                  }`}
+                >
+                  {plan.heading}
+                </h3>
+                <p className="text-[11px] text-[#a5a098] leading-relaxed">{plan.text}</p>
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -1226,6 +1303,34 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
                 placeholder={t.searchOpeningPlaceholder}
                 className="w-full bg-[#171614] border border-[#3a3733] rounded-[3px] pl-8 pr-2.5 py-1.5 text-xs text-[#e5e2dc] placeholder:text-[#706c65] focus:outline-none focus:border-[#8c9198]"
               />
+            </div>
+
+            <div className="flex items-center gap-1">
+              <div className="flex flex-1 items-center gap-0.5 bg-[#171614] p-0.5 rounded-[3px] border border-[#32302b]">
+                {(
+                  [
+                    { id: 'all', label: t.sideFilterAll },
+                    { id: 'white', label: t.white },
+                    { id: 'black', label: t.black },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSideFilter(tab.id)}
+                    className={`flex-1 py-0.5 px-1.5 text-[10.5px] font-medium rounded-[2px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      sideFilter === tab.id
+                        ? 'bg-[#3c3a36] text-white'
+                        : 'text-[#969188] hover:text-[#d8d4cc]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[10px] text-[#9b968e] whitespace-nowrap shrink-0 px-1">
+                {t.bottomSideIndicator(playerSide === 'white' ? t.white : t.black)}
+              </span>
             </div>
 
             <div className="flex items-center gap-0.5 flex-wrap">

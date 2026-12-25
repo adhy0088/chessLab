@@ -19,10 +19,12 @@ import {
   CLASSIFICATION_META,
   classifyMoveNode,
   computeMainlineStats,
+  winLossToAccuracy,
 } from './utils/moveClassification';
 import { useStockfish } from './hooks/useStockfish';
 import { useThreatEngine } from './hooks/useThreatEngine';
 import { useBookValidator } from './hooks/useBookValidator';
+import { useAccuracyCalibrator } from './hooks/useAccuracyCalibrator';
 import {
   computeHybridDecision,
   evaluateGambitGoals,
@@ -279,6 +281,7 @@ export function App() {
 
   // UI & workspace state
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
+  const [strategyFocusMode, setStrategyFocusMode] = useState<'bottom' | 'white' | 'black'>('bottom');
   const [leftMode, setLeftMode] = useState<'explorer' | 'strategy' | 'repertoire'>('repertoire');
   const [language, setLanguage] = useState<AppLanguage>(initialPrefs.language);
   const t = TRANSLATIONS[language];
@@ -305,6 +308,7 @@ export function App() {
   const [allowTrapInaccuracy, setAllowTrapInaccuracy] = useState<boolean>(initialPrefs.allowTrapInaccuracy);
   const [hoveredBookMove, setHoveredBookMove] = useState<BookMoveCandidate | null>(null);
   const [hoveredEngineLine, setHoveredEngineLine] = useState<EngineLine | null>(null);
+  const [hoverCalibrated, setHoverCalibrated] = useState<boolean>(false);
   const [hoverThreat, setHoverThreat] = useState<boolean>(false);
   const [pinnedStrategy, setPinnedStrategy] = useState<StrategySuggestion | null>(null);
   const [hoveredStrategy, setHoveredStrategy] = useState<StrategySuggestion | null>(null);
@@ -381,13 +385,12 @@ export function App() {
 
   const currentChess = useMemo(() => new Chess(currentFen), [currentFen]);
 
-  // Real Stockfish WASM Web Worker engine
+  // Real Stockfish WASM Web Worker engine (always full strength so EvalBar & Review stay objective)
   const { state: engineState, restart: restartEngine } = useStockfish({
     fen: currentFen,
     enabled: engineEnabled,
     multiPv,
     targetDepth,
-    engineStepPct,
     lang: language,
   });
 
@@ -405,10 +408,27 @@ export function App() {
     [currentFen, language, moveHistorySan, targetOpeningId]
   );
 
-  // Dynamic Book Strategy analysis adapting to exact board piece placement
+  const strategyTargetSide: 'w' | 'b' =
+    strategyFocusMode === 'white'
+      ? 'w'
+      : strategyFocusMode === 'black'
+      ? 'b'
+      : orientation === 'black'
+      ? 'b'
+      : 'w';
+
+  useEffect(() => {
+    setPinnedStrategy((prev) => {
+      if (!prev) return null;
+      if (prev.side !== 'both' && prev.side !== strategyTargetSide) return null;
+      return prev;
+    });
+  }, [strategyTargetSide]);
+
+  // Dynamic Book Strategy analysis adapting to exact board piece placement & target side
   const strategyReport = useMemo(
-    () => analyzePositionStrategy(currentChess, bookInfo, language),
-    [bookInfo, currentChess, language]
+    () => analyzePositionStrategy(currentChess, bookInfo, language, strategyTargetSide),
+    [bookInfo, currentChess, language, strategyTargetSide]
   );
 
   // Transposition-safe Target Opening progress & next guided Vision Arrow move
@@ -524,6 +544,62 @@ export function App() {
     mainLines: currentEngineLines,
   });
 
+  // Closed-loop accuracy target for the side currently to move
+  const { currentSideAcc, desiredMoveAcc } = useMemo(() => {
+    const turnSide = currentChess.turn();
+    const accs: number[] = [];
+    let cursor: MoveNode | undefined = currentNode;
+    while (cursor && cursor.parentId) {
+      const activeNode: MoveNode = cursor;
+      const parent: MoveNode | undefined = nodes[activeNode.parentId!];
+      if (!parent) break;
+      const moveSide: 'w' | 'b' = activeNode.ply % 2 === 1 ? 'w' : 'b';
+      if (moveSide === turnSide) {
+        const isBook =
+          activeNode.isBookMove ??
+          lookupOpeningBook(parent.fen).candidates.some((c) => c.uci === activeNode.uci);
+        const res = classifyMoveNode(parent, activeNode, isBook);
+        if (res) accs.push(winLossToAccuracy(res.winLoss));
+      }
+      cursor = parent;
+    }
+
+    const sideAcc =
+      accs.length > 0
+        ? Math.round((accs.reduce((sum, v) => sum + v, 0) / accs.length) * 10) / 10
+        : null;
+
+    if (engineStepPct >= 100) {
+      return { currentSideAcc: sideAcc, desiredMoveAcc: 100 };
+    }
+    if (sideAcc === null) {
+      return { currentSideAcc: null, desiredMoveAcc: engineStepPct };
+    }
+    const gap = engineStepPct - sideAcc;
+    const comp = Math.min(accs.length, 4) * 0.7 * gap;
+    const raw = engineStepPct + comp;
+    const clamped = Math.max(
+      Math.max(5, engineStepPct - 38),
+      Math.min(Math.min(100, engineStepPct + 32), raw)
+    );
+    return { currentSideAcc: sideAcc, desiredMoveAcc: clamped };
+  }, [currentChess, currentNode, engineStepPct, nodes]);
+
+  const bookCandidateUcis = useMemo(
+    () => bookInfo.candidates.map((c) => c.uci),
+    [bookInfo.candidates]
+  );
+
+  const { pick: calibratedPick, calibrating: calibratingAccuracy } = useAccuracyCalibrator({
+    fen: currentFen,
+    enabled: engineEnabled && engineStepPct < 100 && !reviewQueue,
+    targetOverallAcc: engineStepPct,
+    desiredMoveAcc,
+    currentSideAcc,
+    mainLines: currentEngineLines,
+    bookMoveUcis: bookCandidateUcis,
+  });
+
   // Merged Stockfish scores for all book candidates (MultiPV hits first, then searchmoves)
   const bookMoveEvals = useMemo<Record<string, BookMoveEval>>(() => {
     const merged: Record<string, BookMoveEval> = { ...searchmovesEvals };
@@ -618,11 +694,11 @@ export function App() {
       }
       setTargetOpeningId(preset.id);
       setBookmarkedIds((prev) => (prev.includes(preset.id) ? prev : [preset.id, ...prev]));
+      if (currentNodeId === 'root') {
+        setOrientation(preset.side === 'black' ? 'black' : 'white');
+      }
       if (preset.isTrap) {
         setShowTrapGps(true);
-        if (currentNodeId === 'root') {
-          setOrientation(preset.side === 'black' ? 'black' : 'white');
-        }
       }
     },
     [currentNodeId]
@@ -652,6 +728,7 @@ export function App() {
     setHoveredStrategy(null);
     setHoveredBookMove(null);
     setHoveredEngineLine(null);
+    setHoverCalibrated(false);
     setActiveGpsMultipv(null);
     setSelectedArrowGoal(null);
   }, [currentNodeId]);
@@ -1384,6 +1461,7 @@ export function App() {
 
     // 3. Engine Analysis Arrows (slim shafts, bare rank number at tip, clickable for GPS PV route)
     if (engineEnabled && showEngineArrows && engineState.lines.length > 0) {
+      const hasCalibrated = engineStepPct < 100 && calibratedPick !== null;
       const enginePalette = [
         { color: '#1687c9', opacity: 0.86, width: 0.12 },
         { color: '#3d98cc', opacity: 0.68, width: 0.1 },
@@ -1398,20 +1476,39 @@ export function App() {
         const first = line.pvUci[0];
         if (!first || first.length < 4) continue;
         const rankNum = line.multipv || i + 1;
-        // Skip duplicate base arrow if it's the active GPS route (drawn with full dashed trail below)
+        // Skip duplicate base arrow if it's the active GPS route or calibrated target arrow
         if (gpsRouteInfo && gpsRouteInfo.multipv === rankNum) continue;
+        if (hasCalibrated && first === calibratedPick.uci) continue;
         const style = enginePalette[i] || enginePalette[enginePalette.length - 1];
         list.push({
           from: first.slice(0, 2),
           to: first.slice(2, 4),
           color: style.color,
-          opacity: gpsRouteInfo ? 0.24 : style.opacity,
+          opacity: gpsRouteInfo ? 0.24 : hasCalibrated ? style.opacity * 0.5 : style.opacity,
           width: style.width,
           layer: 'engine',
           label: `#${rankNum}`,
           gpsMultipv: rankNum,
           goalTitle: `${t.toggleEngine} #${rankNum}`,
           goalText: describeEngineLineGoal(currentFen, line, language),
+        });
+      }
+
+      if (hasCalibrated && !gpsRouteInfo) {
+        list.push({
+          from: calibratedPick.from,
+          to: calibratedPick.to,
+          color: '#1db98a',
+          opacity: hoverCalibrated ? 0.98 : 0.92,
+          width: hoverCalibrated ? 0.14 : 0.125,
+          layer: hoverCalibrated ? 'preview' : 'engine',
+          label: `${engineStepPct}%`,
+          goalTitle: t.targetAccArrowTitle(engineStepPct, calibratedPick.san),
+          goalText: t.targetAccArrowDesc(
+            engineStepPct,
+            calibratedPick.predictedMoveAcc,
+            calibratedPick.currentSideAcc
+          ),
         });
       }
     }
@@ -1479,10 +1576,12 @@ export function App() {
 
     // 3b. Permanent Vision Arrows: Live Trap Vision + Trap GPS OR Bookmarked Target Opening
     let nextVisionIdx = 1;
+    const isMyTurn = currentChess.turn() === (orientation === 'white' ? 'w' : 'b');
     const visionActive =
       Boolean(targetOpeningStatus) &&
       targetOpeningStatus?.status !== 'complete' &&
-      !currentChess.isGameOver();
+      !currentChess.isGameOver() &&
+      isMyTurn;
 
     if (visionActive && targetOpeningStatus?.preset.isTrap && trapAnalysis) {
       if (trapAnalysis.primaryMove) {
@@ -1680,12 +1779,15 @@ export function App() {
     return list;
   }, [
     bookInfo.candidates,
+    calibratedPick,
     currentChess,
     currentFen,
     currentThreat,
     engineEnabled,
     engineState.lines,
+    engineStepPct,
     gpsRouteInfo,
+    hoverCalibrated,
     hoverThreat,
     hoveredBookMove,
     hoveredEngineLine,
@@ -1693,6 +1795,7 @@ export function App() {
     hybridDecision,
     language,
     objectiveEnginePick,
+    orientation,
     pinnedStrategy,
     showBookArrows,
     showEngineArrows,
@@ -1700,12 +1803,7 @@ export function App() {
     showThreatArrows,
     showTrapGps,
     strategyReport.suggestions,
-    t.hybridExceedsTolerance,
-    t.objectivePickPrefix,
-    t.tabBook,
-    t.toggleEngine,
-    t.trapEngineAnalysis,
-    t.vsBestLabel,
+    t,
     targetOpeningStatus,
     trapAnalysis,
     userArrows,
@@ -1785,24 +1883,17 @@ export function App() {
           >
             {t.navImportPgn}
           </button>
-          <button
-            type="button"
-            onClick={() => setDonateModalOpen(true)}
-            className="inline-flex items-center gap-1.5 text-[#e8be66] hover:text-[#ffd77d] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Heart className="w-3.5 h-3.5 fill-[#e0a838]/25" />
-            <span>{t.navDonate}</span>
-          </button>
         </nav>
 
-        {/* Zone 3: 1 primary action + 3-dot settings menu */}
+        {/* Zone 3: 1 primary action (Donate) + 3-dot settings menu */}
         <div className="flex items-center gap-2 shrink-0 relative" ref={settingsMenuRef}>
           <button
             type="button"
-            onClick={handleResetBoard}
-            className="px-4 py-1.5 text-xs font-medium text-[#161512] bg-[#e9e5dc] hover:bg-white rounded-[4px] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => setDonateModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[#f5cf76] bg-[#332b1c] hover:bg-[#413622] border border-[#6e5626] rounded-[4px] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            {t.btnStartPos}
+            <Heart className="w-3.5 h-3.5 text-[#e0a838] fill-[#e0a838]/25" />
+            <span>{t.navDonate}</span>
           </button>
 
           <button
@@ -1973,6 +2064,9 @@ export function App() {
               onToggleTrapGps={() => setShowTrapGps((v) => !v)}
               allowTrapInaccuracy={allowTrapInaccuracy}
               onToggleAllowTrapInaccuracy={() => setAllowTrapInaccuracy((v) => !v)}
+              playerSide={orientation}
+              strategyFocusMode={strategyFocusMode}
+              onChangeStrategyFocus={setStrategyFocusMode}
             />
           </aside>
 
@@ -2160,6 +2254,7 @@ export function App() {
           <aside className="order-3 flex flex-col gap-3.5 w-full lg:h-[680px]">
             <EnginePanel
               lang={language}
+              playerSide={orientation}
               engine={engineState}
               multiPv={multiPv}
               targetDepth={targetDepth}
@@ -2198,6 +2293,9 @@ export function App() {
                     : trapAnalysis.goalAlignedReasonId
                   : null
               }
+              calibratedPick={calibratedPick}
+              calibratingAccuracy={calibratingAccuracy}
+              onHoverCalibrated={setHoverCalibrated}
             />
 
             <MoveListPanel

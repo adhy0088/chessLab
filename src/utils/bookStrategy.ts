@@ -25,11 +25,14 @@ function sq(fileIdx: number, rankIdx: number): string {
 export function analyzePositionStrategy(
   chess: Chess,
   bookInfo: BookLookupResult,
-  lang: AppLanguage = 'en'
+  lang: AppLanguage = 'en',
+  targetSide?: 'w' | 'b'
 ): PositionStrategyReport {
   const en = lang === 'en';
   const board = chess.board();
-  const turn = chess.turn();
+  const actualTurn = chess.turn();
+  const turn: 'w' | 'b' = targetSide ?? actualTurn;
+  const isPreparation = turn !== actualTurn;
   const ply = chess.history().length;
 
   let whiteMat = 0;
@@ -241,9 +244,24 @@ export function analyzePositionStrategy(
       : 'Fase akhir permainan — raja wajib aktif menuju pusat';
   }
 
-  // Generate dynamic clickable strategy suggestions with target gray arrows
+  // Generate dynamic clickable strategy suggestions with target gray/gold arrows
   const suggestions: StrategySuggestion[] = [];
-  const legalMoves = chess.moves({ verbose: true });
+  let legalMoves = !isPreparation ? chess.moves({ verbose: true }) : [];
+
+  if (isPreparation && !chess.inCheck()) {
+    try {
+      const parts = chess.fen().trim().split(/\s+/);
+      if (parts.length >= 4) {
+        parts[1] = turn;
+        parts[3] = '-';
+        const prepChess = new Chess(parts.join(' '));
+        // Exclude immediate captures during opponent's turn so suggestions remain realistic positional plans
+        legalMoves = prepChess.moves({ verbose: true }).filter((m) => !m.captured);
+      }
+    } catch {
+      legalMoves = [];
+    }
+  }
 
   const findLegal = (from?: string, to?: string, piece?: string) =>
     legalMoves.find(
@@ -283,11 +301,26 @@ export function analyzePositionStrategy(
 
   // 2. Opening development suggestions
   if (phaseKey === 'opening' || (turn === 'w' ? whiteUndeveloped >= 2 : blackUndeveloped >= 2)) {
-    const devMove = legalMoves.find((m) => {
-      if (m.piece !== 'n' && m.piece !== 'b') return false;
-      const fromRank = Number(m.from[1]);
-      return (turn === 'w' && fromRank === 1) || (turn === 'b' && fromRank === 8);
-    });
+    const preferredDevSquares =
+      turn === 'w'
+        ? ['f3', 'c3', 'c4', 'b5', 'f4', 'e2', 'd3', 'g2']
+        : ['f6', 'c6', 'c5', 'b4', 'e7', 'd6', 'g7', 'f5'];
+    let devMove = undefined;
+    for (const targetSq of preferredDevSquares) {
+      devMove = legalMoves.find((m) => {
+        if (m.piece !== 'n' && m.piece !== 'b') return false;
+        const fromRank = Number(m.from[1]);
+        return m.to === targetSq && ((turn === 'w' && fromRank === 1) || (turn === 'b' && fromRank === 8));
+      });
+      if (devMove) break;
+    }
+    if (!devMove) {
+      devMove = legalMoves.find((m) => {
+        if (m.piece !== 'n' && m.piece !== 'b') return false;
+        const fromRank = Number(m.from[1]);
+        return (turn === 'w' && fromRank === 1) || (turn === 'b' && fromRank === 8);
+      });
+    }
     if (devMove) {
       const pieceName = en
         ? devMove.piece === 'n'
@@ -310,11 +343,16 @@ export function analyzePositionStrategy(
     }
   }
 
-  // 3. Central control / pawn break recommendation
-  const centerTargets = turn === 'w' ? ['e4', 'd4', 'c4', 'e5', 'd5', 'c5'] : ['e5', 'd5', 'c5', 'e4', 'd4', 'f5'];
-  const centerPawnMove = legalMoves.find(
-    (m) => m.piece === 'p' && centerTargets.includes(m.to)
-  );
+  // 3. Central control / pawn break recommendation (prioritized order, not alphabetical!)
+  const centerTargets =
+    turn === 'w'
+      ? ['e4', 'd4', 'c4', 'e5', 'd5', 'f4']
+      : ['e5', 'd5', 'c5', 'c6', 'e6', 'f5'];
+  let centerPawnMove = undefined;
+  for (const sqTarget of centerTargets) {
+    centerPawnMove = legalMoves.find((m) => m.piece === 'p' && m.to === sqTarget);
+    if (centerPawnMove) break;
+  }
   if (centerPawnMove && phaseKey !== 'endgame') {
     suggestions.push({
       id: 'center-break',
@@ -323,12 +361,61 @@ export function analyzePositionStrategy(
         : `Tekan pusat dengan pion ${centerPawnMove.san}`,
       category: categories.structure,
       description: en
-        ? 'Alters pawn tension to claim space for minor pieces or open new attacking lines.'
-        : 'Mengubah struktur pion demi memperluas ruang gerak perwira atau membuka lajur baru.',
+        ? 'Claims central space or alters pawn tension to open lines for your pieces.'
+        : 'Menguasai ruang pusat atau mengubah ketegangan pion untuk membuka jalur perwira.',
       side: turn,
       arrows: [{ from: centerPawnMove.from, to: centerPawnMove.to, label: centerPawnMove.san }],
       highlightSquares: [centerPawnMove.to],
     });
+  }
+
+  // 3b. Counter-style / Fianchetto / Asymmetric pawn break idea in Opening for rich multi-option plans
+  if (phaseKey === 'opening' && suggestions.length < 4) {
+    const flankPawnSq = turn === 'w' ? 'c4' : 'c5';
+    const flankMove = legalMoves.find(
+      (m) => m.piece === 'p' && m.to === flankPawnSq && centerPawnMove?.to !== flankPawnSq
+    );
+    if (flankMove) {
+      suggestions.push({
+        id: `asymmetric-${flankPawnSq}`,
+        title: en
+          ? turn === 'b'
+            ? `Counter asymmetrically with ...${flankMove.san}`
+            : `Expand on the flank with ${flankMove.san}`
+          : turn === 'b'
+          ? `Serangan balik asimetris ...${flankMove.san}`
+          : `Ekspansi sayap menteri ${flankMove.san}`,
+        category: categories.structure,
+        description: en
+          ? turn === 'b'
+            ? 'Fights for d4 control asymmetrically (Sicilian / Benoni / QGD break style).'
+            : 'Controls d5 from the flank and creates dynamic imbalance.'
+          : turn === 'b'
+          ? 'Merebut kontrol petak d4 secara asimetris (pola Sisilia / Benoni / terobosan QGD).'
+          : 'Menekan petak d5 dari sayap menteri untuk permainan asimetris.',
+        side: turn,
+        arrows: [{ from: flankMove.from, to: flankMove.to, label: flankMove.san }],
+        highlightSquares: [flankMove.to],
+      });
+    } else {
+      const fianchettoSq = turn === 'w' ? 'g3' : 'g6';
+      const fianchettoMove = legalMoves.find((m) => m.piece === 'p' && m.to === fianchettoSq);
+      if (fianchettoMove) {
+        suggestions.push({
+          id: `fianchetto-${fianchettoSq}`,
+          title: en
+            ? `Prepare kingside fianchetto (${fianchettoMove.san})`
+            : `Siapkan fianchetto sayap raja (${fianchettoMove.san})`,
+          category: categories.opening,
+          description: en
+            ? `Prepares to post the bishop on the long diagonal (${turn === 'w' ? 'Bg2' : '...Bg7'}).`
+            : `Menyiapkan gajah di diagonal panjang (${turn === 'w' ? 'Bg2' : '...Bg7'}) untuk menekan pusat.`,
+          side: turn,
+          arrows: [{ from: fianchettoMove.from, to: fianchettoMove.to, label: fianchettoMove.san }],
+          highlightSquares: [fianchettoMove.to],
+        });
+      }
+    }
   }
 
   // 4. Rook to open or semi-open file
@@ -495,8 +582,8 @@ export function analyzePositionStrategy(
 
   const topSuggestions = suggestions.slice(0, 4);
 
-  // Add subtle positional arrow on active king if exposed
-  if (chess.inCheck() && (turn === 'w' ? whiteKingSq : blackKingSq)) {
+  // Add subtle positional arrow on active king if exposed (only when it is that side's turn to escape check)
+  if (!isPreparation && chess.inCheck() && (turn === 'w' ? whiteKingSq : blackKingSq)) {
     const kSq = (turn === 'w' ? whiteKingSq : blackKingSq) as Square;
     topSuggestions.unshift({
       id: 'escape-check',
@@ -552,6 +639,8 @@ export function analyzePositionStrategy(
       : 'Perkuat petak lemah di pusat, tukar perwira pasif, dan persiapkan kontra-serangan pion.';
 
   return {
+    analyzedSide: turn,
+    isPreparation,
     phase,
     pawnStructure,
     kingSafety,

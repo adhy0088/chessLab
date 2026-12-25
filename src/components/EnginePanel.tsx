@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
-import { AlertTriangle, Crosshair, Play, RefreshCw, Sparkles, Square } from 'lucide-react';
-import type { EngineLine, EngineState, ThreatInfo } from '../types/chess';
+import { AlertTriangle, Crosshair, Play, RefreshCw, Sparkles, Square, Target } from 'lucide-react';
+import type { CalibratedMovePick, EngineLine, EngineState, ThreatInfo } from '../types/chess';
 import { TRANSLATIONS, type AppLanguage } from '../utils/i18n';
 
 interface EnginePanelProps {
@@ -31,6 +31,10 @@ interface EnginePanelProps {
   onToggleGpsLine?: (multipv: number) => void;
   objectiveLineMultipv?: number | null;
   objectiveLineReason?: string | null;
+  playerSide?: 'white' | 'black';
+  calibratedPick?: CalibratedMovePick | null;
+  calibratingAccuracy?: boolean;
+  onHoverCalibrated?: (active: boolean) => void;
 }
 
 export function formatScore(line: EngineLine): string {
@@ -76,6 +80,10 @@ export const EnginePanel: React.FC<EnginePanelProps> = ({
   onToggleGpsLine,
   objectiveLineMultipv = null,
   objectiveLineReason = null,
+  playerSide = 'white',
+  calibratedPick = null,
+  calibratingAccuracy = false,
+  onHoverCalibrated,
 }) => {
   const t = TRANSLATIONS[lang];
   const lastLinesRef = useRef<EngineLine[]>([]);
@@ -99,6 +107,16 @@ export const EnginePanel: React.FC<EnginePanelProps> = ({
   const lead = visibleLines[0];
   const scoreLabel = lead ? formatScore(lead) : engine.enabled ? '...' : '—';
   const isWhiteLead = lead ? lead.scoreValue >= 0 : true;
+  const isBalanced = lead ? lead.scoreType === 'cp' && Math.abs(lead.scoreValue) < 15 : false;
+  const isBottomLeading =
+    !lead || isBalanced
+      ? false
+      : (playerSide === 'white' && isWhiteLead) || (playerSide === 'black' && !isWhiteLead);
+  const advantageText = !lead
+    ? null
+    : isBalanced
+    ? t.evalBalanced
+    : t.evalAdvantage(isWhiteLead ? t.white : t.black);
 
   return (
     <div className="bg-[#262421] border border-[#383632] rounded-[4px] overflow-hidden shrink-0">
@@ -123,12 +141,12 @@ export const EnginePanel: React.FC<EnginePanelProps> = ({
           </button>
 
           <div className="min-w-0">
-            <div className="flex items-baseline gap-2">
+            <div className="flex items-baseline gap-2 min-w-0">
               <span
-                className={`text-base font-mono font-semibold tabular-nums leading-none ${
+                className={`text-base font-mono font-semibold tabular-nums leading-none shrink-0 ${
                   !engine.enabled
                     ? 'text-[#7c7872]'
-                    : isWhiteLead
+                    : isBottomLeading || isWhiteLead
                     ? 'text-[#f2efe9]'
                     : 'text-[#b5b0a8]'
                 }`}
@@ -136,7 +154,7 @@ export const EnginePanel: React.FC<EnginePanelProps> = ({
                 {scoreLabel}
               </span>
               <span className="text-xs text-[#a5a098] truncate">
-                {engine.engineName}
+                {advantageText ? `${advantageText} · ${engine.engineName}` : engine.engineName}
               </span>
             </div>
             <div className="text-[11px] text-[#8d8880] tabular-nums mt-0.5 truncate">
@@ -166,20 +184,30 @@ export const EnginePanel: React.FC<EnginePanelProps> = ({
         </div>
 
         <div className="flex items-center gap-1 shrink-0 min-w-[68px] justify-end">
-          {lead && lead.pvUci[0] && (
-            <button
-              type="button"
-              disabled={isPendingRefresh}
-              onClick={() => !isPendingRefresh && onPlayUci(lead.pvUci[0])}
-              className={`px-2 py-1 text-xs font-medium text-[#d8e8f5] bg-[#1b6ea8]/30 hover:bg-[#1b6ea8]/50 border border-[#2d7eb8]/50 rounded-[3px] transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 ${
-                isPendingRefresh ? 'opacity-50 cursor-default' : 'cursor-pointer'
-              }`}
-              title={t.playBestTitle(lead.pvSan[0] || lead.pvUci[0])}
-            >
-              <Play className="w-3 h-3" />
-              <span className="font-mono">{lead.pvSan[0] || t.playBtn}</span>
-            </button>
-          )}
+          {lead && lead.pvUci[0] && (() => {
+            const useCalibrated = engineStepPct < 100 && calibratedPick !== null;
+            const playUci = useCalibrated ? calibratedPick.uci : lead.pvUci[0];
+            const playSan = useCalibrated ? calibratedPick.san : (lead.pvSan[0] || t.playBtn);
+            const playTitle = useCalibrated
+              ? t.playTargetTitle(calibratedPick.san, engineStepPct, calibratedPick.predictedMoveAcc)
+              : t.playBestTitle(lead.pvSan[0] || lead.pvUci[0]);
+            return (
+              <button
+                type="button"
+                disabled={isPendingRefresh}
+                onClick={() => !isPendingRefresh && onPlayUci(playUci)}
+                className={`px-2 py-1 text-xs font-medium rounded-[3px] transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 ${
+                  useCalibrated
+                    ? 'text-[#d7f7ec] bg-[#1b8a6b]/35 hover:bg-[#1b8a6b]/55 border border-[#28a884]/60'
+                    : 'text-[#d8e8f5] bg-[#1b6ea8]/30 hover:bg-[#1b6ea8]/50 border border-[#2d7eb8]/50'
+                } ${isPendingRefresh ? 'opacity-50 cursor-default' : 'cursor-pointer'}`}
+                title={playTitle}
+              >
+                <Play className="w-3 h-3" />
+                <span className="font-mono">{playSan}</span>
+              </button>
+            );
+          })()}
           {engine.error && (
             <button
               type="button"
@@ -223,6 +251,51 @@ export const EnginePanel: React.FC<EnginePanelProps> = ({
           </>
         )}
       </div>
+
+      {/* Target Accuracy Calibration Strip (shown when engine is on and target < 100%) */}
+      {engine.enabled && engineStepPct < 100 && (
+        <div
+          className="h-8 px-2.5 border-b border-[#2e302c] bg-[#18221e] flex items-center justify-between gap-2 text-[11px] shrink-0"
+          onMouseEnter={() => calibratedPick && onHoverCalibrated?.(true)}
+          onMouseLeave={() => onHoverCalibrated?.(false)}
+        >
+          {calibratedPick ? (
+            <button
+              type="button"
+              disabled={isPendingRefresh}
+              onClick={() => !isPendingRefresh && onPlayUci(calibratedPick.uci)}
+              className={`flex items-center gap-1.5 min-w-0 flex-1 text-left transition-colors ${
+                isPendingRefresh ? 'opacity-50 cursor-default' : 'cursor-pointer hover:text-white'
+              }`}
+              title={t.playTargetTitle(calibratedPick.san, engineStepPct, calibratedPick.predictedMoveAcc)}
+            >
+              <Target className="w-3 h-3 text-[#2dd4a0] shrink-0" />
+              <span className="text-[#8be6c8] font-medium shrink-0">
+                {t.targetAccLabel(engineStepPct)}
+              </span>
+              <span className="text-[#4a6158]" aria-hidden="true">·</span>
+              <span className="font-mono font-semibold text-[#f2f7f5] shrink-0">
+                {calibratedPick.san}
+              </span>
+              <span className="text-[#8ea89e] tabular-nums truncate">
+                ({t.targetAccMovePred(calibratedPick.predictedMoveAcc)})
+              </span>
+            </button>
+          ) : (
+            <div className="flex items-center gap-1.5 min-w-0 text-[#7ea194]">
+              <Target className="w-3 h-3 text-[#2dd4a0]/70 shrink-0" />
+              <span className="truncate">
+                {calibratingAccuracy ? t.targetAccCalculating : t.targetAccLabel(engineStepPct)}
+              </span>
+            </div>
+          )}
+          {calibratedPick?.currentSideAcc !== null && calibratedPick?.currentSideAcc !== undefined && (
+            <span className="font-mono text-[10px] text-[#9ec7b8] tabular-nums shrink-0 whitespace-nowrap">
+              {t.targetAccCurrent(calibratedPick.currentSideAcc)}
+            </span>
+          )}
+        </div>
+      )}
 
       {/* MultiPV Lines (exact 34px per row matched to multiPv to avoid scrollbar flash & bounce) */}
       <div

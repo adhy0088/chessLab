@@ -127,6 +127,20 @@ export interface EngineState {
   evaluatedFen: string | null;
 }
 
+export interface CalibratedMovePick {
+  uci: string;
+  san: string;
+  from: string;
+  to: string;
+  scoreType: 'cp' | 'mate';
+  scoreValue: number;
+  predictedMoveAcc: number;
+  desiredMoveAcc: number;
+  targetOverallAcc: number;
+  currentSideAcc: number | null;
+  isRefining: boolean;
+}
+
 export interface BookMoveCandidate {
   uci: string;
   san: string;
@@ -293,6 +307,8 @@ export interface StrategySuggestion {
 }
 
 export interface PositionStrategyReport {
+  analyzedSide: 'w' | 'b';
+  isPreparation: boolean;
   phase: string;
   pawnStructure: string;
   kingSafety: string;

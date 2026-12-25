@@ -128,6 +128,13 @@ export interface Translations {
   depthShort: string;
   stepLabel: string;
   stepTitle: string;
+  targetAccLabel: (pct: number) => string;
+  targetAccCurrent: (pct: number) => string;
+  targetAccMovePred: (pct: number) => string;
+  targetAccCalculating: string;
+  playTargetTitle: (move: string, targetPct: number, movePct: number) => string;
+  targetAccArrowTitle: (targetPct: number, move: string) => string;
+  targetAccArrowDesc: (targetPct: number, movePct: number, currentAcc: number | null) => string;
   toggleBook: string;
   toggleEngine: string;
   toggleStrategy: string;
@@ -240,6 +247,15 @@ export interface Translations {
   invalidFen: string;
   emptyPgn: string;
   invalidPgn: string;
+  opponentTurnNotice: string;
+  sideFilterAll: string;
+  strategyFocusLabel: string;
+  strategyFocusBottom: (side: string) => string;
+  strategyPrepNotice: (side: string, turnSide: string) => string;
+  yourSideTag: string;
+  evalBalanced: string;
+  evalAdvantage: (side: string) => string;
+  bottomSideIndicator: (side: string) => string;
 }
 
 export const TRANSLATIONS: Record<AppLanguage, Translations> = {
@@ -322,8 +338,19 @@ export const TRANSLATIONS: Record<AppLanguage, Translations> = {
     threatOff: 'Magenta threat arrows off',
     linesLabel: 'Lines',
     depthShort: 'Depth',
-    stepLabel: 'Step',
-    stepTitle: 'Engine strength & depth step percentage (default 70%)',
+    stepLabel: 'Accuracy',
+    stepTitle: 'Target accuracy percentage — engine steers recommendations so your overall move accuracy approaches this number',
+    targetAccLabel: (pct) => `Target ${pct}%`,
+    targetAccCurrent: (pct) => `Now ${pct.toFixed(1)}%`,
+    targetAccMovePred: (pct) => `move ~${Math.round(pct)}%`,
+    targetAccCalculating: 'Calibrating target move…',
+    playTargetTitle: (m, targetPct, movePct) =>
+      `Play ${m} (aims for ${targetPct}% game accuracy · this move ~${Math.round(movePct)}%)`,
+    targetAccArrowTitle: (targetPct, m) => `Target ${targetPct}% · ${m}`,
+    targetAccArrowDesc: (targetPct, movePct, currentAcc) =>
+      currentAcc !== null
+        ? `Steers overall accuracy from ${currentAcc.toFixed(1)}% toward ${targetPct}% (this move ~${Math.round(movePct)}%).`
+        : `Calibrated to start near ${targetPct}% accuracy (this move ~${Math.round(movePct)}%).`,
     toggleBook: 'Book',
     toggleEngine: 'Engine',
     toggleStrategy: 'Strategy',
@@ -434,6 +461,16 @@ export const TRANSLATIONS: Record<AppLanguage, Translations> = {
     invalidFen: 'Invalid FEN format. Please check your piece placement.',
     emptyPgn: 'PGN does not contain any valid moves.',
     invalidPgn: 'Could not parse PGN. Ensure notation follows standard SAN.',
+    opponentTurnNotice: "Opponent's turn — waiting for opponent move",
+    sideFilterAll: 'All Sides',
+    strategyFocusLabel: 'Strategy for',
+    strategyFocusBottom: (side) => `Bottom (${side})`,
+    strategyPrepNotice: (side, turnSide) =>
+      `Preparing ${side}'s plan while waiting for ${turnSide}'s move.`,
+    yourSideTag: 'Bottom',
+    evalBalanced: 'Balanced',
+    evalAdvantage: (side) => `${side} ahead`,
+    bottomSideIndicator: (side) => `Bottom: ${side}`,
   },
   id: {
     navAnalysis: 'Analisis',
@@ -514,8 +551,19 @@ export const TRANSLATIONS: Record<AppLanguage, Translations> = {
     threatOff: 'Panah ancaman magenta nonaktif',
     linesLabel: 'Jalur',
     depthShort: 'Dalam',
-    stepLabel: 'Step',
-    stepTitle: 'Persentase langkah kekuatan & kedalaman engine (default 70%)',
+    stepLabel: 'Akurasi',
+    stepTitle: 'Target persentase akurasi — mesin menyesuaikan saran langkah agar total akurasi langkah Anda mendekati angka ini',
+    targetAccLabel: (pct) => `Target ${pct}%`,
+    targetAccCurrent: (pct) => `Kini ${pct.toFixed(1)}%`,
+    targetAccMovePred: (pct) => `langkah ~${Math.round(pct)}%`,
+    targetAccCalculating: 'Menyesuaikan langkah target…',
+    playTargetTitle: (m, targetPct, movePct) =>
+      `Mainkan ${m} (mengarahkan akurasi ke ${targetPct}% · langkah ini ~${Math.round(movePct)}%)`,
+    targetAccArrowTitle: (targetPct, m) => `Target ${targetPct}% · ${m}`,
+    targetAccArrowDesc: (targetPct, movePct, currentAcc) =>
+      currentAcc !== null
+        ? `Mengarahkan rata-rata akurasi dari ${currentAcc.toFixed(1)}% menuju ${targetPct}% (langkah ini ~${Math.round(movePct)}%).`
+        : `Dikalibrasi untuk akurasi sekitar ${targetPct}% (langkah ini ~${Math.round(movePct)}%).`,
     toggleBook: 'Book',
     toggleEngine: 'Mesin',
     toggleStrategy: 'Strategi',
@@ -626,5 +674,15 @@ export const TRANSLATIONS: Record<AppLanguage, Translations> = {
     invalidFen: 'Format FEN tidak valid. Periksa kembali posisi bidak Anda.',
     emptyPgn: 'PGN tidak mengandung langkah yang valid.',
     invalidPgn: 'Format PGN tidak dapat dibaca. Pastikan notasi sesuai standar SAN.',
+    opponentTurnNotice: 'Giliran lawan — menunggu langkah lawan',
+    sideFilterAll: 'Semua Sisi',
+    strategyFocusLabel: 'Strategi untuk',
+    strategyFocusBottom: (side) => `Bawah (${side})`,
+    strategyPrepNotice: (side, turnSide) =>
+      `Menampilkan rencana ${side} sambil menunggu langkah ${turnSide}.`,
+    yourSideTag: 'Bidak Bawah',
+    evalBalanced: 'Seimbang',
+    evalAdvantage: (side) => `${side} unggul`,
+    bottomSideIndicator: (side) => `Bawah: ${side}`,
   },
 };

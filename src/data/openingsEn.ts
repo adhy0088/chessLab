@@ -356,6 +356,26 @@ export const OPENING_TEXT_EN: Record<string, OpeningTextEn> = {
     planWhite: 'Never capture the b4 bishop with axb4??; neutralize e5 with Be2 or Nxe5.',
     planBlack: 'Pin d2 with ...Bb4+, back it up with ...Qe7, and sacrifice the bishop via ...Ngxe5! to land ...Nd3#.',
   },
+  'rousseau-gambit': {
+    description: 'Aggressive Black gambit against the Italian Game striking the center and opening the f-file immediately.',
+    planWhite: 'Hold the center with d3, avoid taking exf5 too early, or strike back in the center with d4.',
+    planBlack: 'Open the f-file after castling, pin the c3 knight with ...Bb4, and target f2 and e4.',
+  },
+  'budapest-gambit': {
+    description: 'Active Black gambit vs 1.d4 sacrificing the e5 pawn temporarily for rapid piece play and pressure.',
+    planWhite: 'Return the e5 pawn at the right moment to keep a space edge and healthy central structure.',
+    planBlack: 'Surround e5 with ...Nc6, ...Bb4+, and ...Qe7 while aiming tactical threats at e5 and f2.',
+  },
+  'benko-gambit': {
+    description: 'Famous positional Black gambit sacrificing the b5 pawn for permanent open a/b-files and queenside pressure.',
+    planWhite: 'Consolidate the queenside and make use of the e4–d5 central pawn majority.',
+    planBlack: 'Control the open a/b-files with rooks and fire down the long diagonal with ...Bg7.',
+  },
+  'trap-traxler': {
+    description: 'Intermediate Trap (Black): Wildest counterattack vs the Knight Attack! Ignore f7 and unleash 5...Bxf2+!.',
+    planWhite: 'Avoid 5.Nxf7?!; choose 5.Bxf7+ Ke7 6.Bb3 to keep the White king sheltered.',
+    planBlack: 'Meet Ng5 with 4...Bc5! eyeing f2; if White grabs Nxf7, strike with ...Bxf2+! Kxf2 Nxe4+.',
+  },
   'trap-mortimer': {
     description: 'Advanced Trap #4: Subtle Ruy Lopez Berlin ambush! 4...Ne7 baits 5.Nxe5? and springs 5...c6! 6...Qa5+ winning a piece.',
     planWhite: 'Ignore the e5 pawn on move 5 and castle/play c3; after 5.Nxe5?, the b5 bishop and e5 knight cannot both survive.',
