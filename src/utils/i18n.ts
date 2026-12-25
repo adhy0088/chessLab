@@ -55,6 +55,12 @@ export interface Translations {
   soundOn: string;
   soundOff: string;
   settingsPgnFen: string;
+  navDonate: string;
+  donateModalTitle: string;
+  donateModalDesc: string;
+  donateMethodsHint: string;
+  donateLinkLabel: string;
+  donateOpenBtn: string;
   // Sides
   white: string;
   black: string;
@@ -251,6 +257,12 @@ export const TRANSLATIONS: Record<AppLanguage, Translations> = {
     soundOn: 'On',
     soundOff: 'Off',
     settingsPgnFen: 'Import / Export PGN & FEN',
+    navDonate: 'Donate',
+    donateModalTitle: 'Support CaturLab via SociaBuzz',
+    donateModalDesc: 'If you enjoy analyzing openings, traps, and Stockfish lines on CaturLab, you can support ongoing development through SociaBuzz.',
+    donateMethodsHint: 'Supports QRIS, GoPay, OVO, DANA, ShopeePay, and bank transfers.',
+    donateLinkLabel: 'SociaBuzz Donation Link',
+    donateOpenBtn: 'Donate on SociaBuzz',
     white: 'White',
     black: 'Black',
     checkmate: 'Checkmate',
@@ -437,6 +449,12 @@ export const TRANSLATIONS: Record<AppLanguage, Translations> = {
     soundOn: 'Aktif',
     soundOff: 'Mati',
     settingsPgnFen: 'Impor / Ekspor PGN & FEN',
+    navDonate: 'Donasi',
+    donateModalTitle: 'Dukung CaturLab via SociaBuzz',
+    donateModalDesc: 'Jika CaturLab membantu latihan pembukaan, trap, dan analisis Stockfish Anda, Anda dapat mendukung pengembangan aplikasi ini melalui SociaBuzz.',
+    donateMethodsHint: 'Mendukung QRIS, GoPay, OVO, DANA, ShopeePay, dan transfer bank.',
+    donateLinkLabel: 'Link Donasi SociaBuzz',
+    donateOpenBtn: 'Donasi di SociaBuzz',
     white: 'Putih',
     black: 'Hitam',
     checkmate: 'Skakmat',

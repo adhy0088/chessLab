@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
-import { FileText, Globe, MoreVertical, Volume2, VolumeX, X } from 'lucide-react';
+import { FileText, Globe, Heart, MoreVertical, Volume2, VolumeX, X } from 'lucide-react';
 import { ChessBoard } from './components/ChessBoard';
 import { EnginePanel } from './components/EnginePanel';
 import { OpeningPanel, type TargetOpeningStatus } from './components/OpeningPanel';
@@ -11,6 +11,7 @@ import {
   MoveStrip,
   type ActiveMoveSummary,
 } from './components/MoveListPanel';
+import { DonateModal } from './components/DonateModal';
 import { PgnFenModal } from './components/PgnFenModal';
 import { lookupOpeningBook, normalizeFenKey, OPENING_PRESETS } from './data/openings';
 import { analyzePositionStrategy } from './utils/bookStrategy';
@@ -292,6 +293,7 @@ export function App() {
   const [showStrategyArrows, setShowStrategyArrows] = useState<boolean>(initialPrefs.showStrategyArrows);
   const [showThreatArrows, setShowThreatArrows] = useState<boolean>(initialPrefs.showThreatArrows);
   const [pgnModalOpen, setPgnModalOpen] = useState<boolean>(false);
+  const [donateModalOpen, setDonateModalOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const settingsMenuRef = useRef<HTMLDivElement>(null);
 
@@ -1261,7 +1263,8 @@ export function App() {
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
         e.target instanceof HTMLSelectElement ||
-        pgnModalOpen
+        pgnModalOpen ||
+        donateModalOpen
       ) {
         return;
       }
@@ -1284,7 +1287,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleFirst, handleLast, handleNext, handlePrev, pgnModalOpen]);
+  }, [donateModalOpen, handleFirst, handleLast, handleNext, handlePrev, pgnModalOpen]);
 
   // User right-click arrows & highlights
   const handleAddUserArrow = useCallback((from: string, to: string, color: HighlightColor) => {
@@ -1782,6 +1785,14 @@ export function App() {
           >
             {t.navImportPgn}
           </button>
+          <button
+            type="button"
+            onClick={() => setDonateModalOpen(true)}
+            className="inline-flex items-center gap-1.5 text-[#e8be66] hover:text-[#ffd77d] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Heart className="w-3.5 h-3.5 fill-[#e0a838]/25" />
+            <span>{t.navDonate}</span>
+          </button>
         </nav>
 
         {/* Zone 3: 1 primary action + 3-dot settings menu */}
@@ -1893,7 +1904,7 @@ export function App() {
               </div>
 
               {/* PGN / FEN Modal trigger */}
-              <div className="pt-2 border-t border-[#32302b]">
+              <div className="pt-2 border-t border-[#32302b] space-y-1.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -1904,6 +1915,18 @@ export function App() {
                 >
                   <FileText className="w-3.5 h-3.5" />
                   <span>{t.settingsPgnFen}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setDonateModalOpen(true);
+                  }}
+                  className="w-full flex items-center justify-center gap-2 px-2 py-1.5 rounded-[3px] bg-[#332b1c] hover:bg-[#413622] border border-[#6e5626] text-xs font-medium text-[#f5cf76] transition-colors cursor-pointer"
+                >
+                  <Heart className="w-3.5 h-3.5 text-[#e0a838] fill-[#e0a838]/25" />
+                  <span>{t.navDonate} · SociaBuzz</span>
                 </button>
               </div>
             </div>
@@ -2204,6 +2227,12 @@ export function App() {
         onClose={() => setPgnModalOpen(false)}
         onImportFen={handleImportFen}
         onImportPgn={handleImportPgn}
+      />
+
+      <DonateModal
+        lang={language}
+        isOpen={donateModalOpen}
+        onClose={() => setDonateModalOpen(false)}
       />
     </div>
   );
