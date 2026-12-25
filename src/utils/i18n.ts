@@ -1,0 +1,612 @@
+import type { BoardColorTheme, MoveClassification } from '../types/chess';
+
+export type AppLanguage = 'en' | 'id';
+
+export const THEME_LABELS: Record<AppLanguage, Record<BoardColorTheme, string>> = {
+  en: {
+    brown: 'Classic Brown',
+    green: 'Tournament Green',
+    slate: 'Lichess Blue',
+    wood: 'Maple Wood',
+  },
+  id: {
+    brown: 'Cokelat Klasik',
+    green: 'Hijau Turnamen',
+    slate: 'Biru Lichess',
+    wood: 'Kayu Maple',
+  },
+};
+
+export const CLASSIFICATION_LABELS: Record<AppLanguage, Record<MoveClassification, string>> = {
+  en: {
+    brilliant: 'Brilliant',
+    book: 'Book',
+    best: 'Best',
+    excellent: 'Excellent',
+    good: 'Good',
+    inaccuracy: 'Inaccuracy',
+    mistake: 'Mistake',
+    blunder: 'Blunder',
+  },
+  id: {
+    brilliant: 'Brilian',
+    book: 'Buku',
+    best: 'Terbaik',
+    excellent: 'Sangat Baik',
+    good: 'Baik',
+    inaccuracy: 'Kurang Akurat',
+    mistake: 'Kesalahan',
+    blunder: 'Blunder',
+  },
+};
+
+export interface Translations {
+  // Header & Settings
+  navAnalysis: string;
+  navOpenings: string;
+  navStrategy: string;
+  navImportPgn: string;
+  btnStartPos: string;
+  settingsTitle: string;
+  settingsAria: string;
+  settingsLanguage: string;
+  settingsBoardTheme: string;
+  settingsSound: string;
+  soundOn: string;
+  soundOff: string;
+  settingsPgnFen: string;
+  // Sides
+  white: string;
+  black: string;
+  // Status
+  checkmate: string;
+  wins: string;
+  stalemate: string;
+  threefold: string;
+  insufficient: string;
+  draw: string;
+  check: string;
+  turn: string;
+  // Footer legend & goal
+  legendBook: string;
+  legendEngine: string;
+  legendThreat: string;
+  legendVision: string;
+  movesUnit: string;
+  closeGps: string;
+  closeGoal: string;
+  arrowGoalHint: string;
+  strategicGoal: string;
+  betterMovePrefix: string;
+  // Board & Nav
+  evalTitle: string;
+  choosePromotion: string;
+  promoteTo: string;
+  cancel: string;
+  flipBoard: string;
+  firstMove: string;
+  prevMove: string;
+  nextMove: string;
+  lastMove: string;
+  resetBoard: string;
+  // Move strip & Stats
+  moveStripEmpty: string;
+  moveListAria: string;
+  altVariations: string;
+  review: string;
+  stop: string;
+  reviewStopTitle: string;
+  reviewStartTitle: string;
+  statsSummaryAria: (side: string) => string;
+  statsSideTooltip: (side: string, analyzed: number, total: number) => string;
+  statsClassTooltip: (label: string, side: string, count: number) => string;
+  // Engine Panel
+  enableStockfishAria: string;
+  loadingWasm: string;
+  depth: string;
+  npsUnit: string;
+  analyzing: string;
+  done: string;
+  engineOff: string;
+  playBestTitle: (move: string) => string;
+  playBtn: string;
+  restartStockfish: string;
+  wdlTooltip: (w: number, d: number, b: number) => string;
+  calculatingLines: string;
+  preparingWasm: string;
+  engineOffHint: string;
+  checkingThreats: string;
+  noThreat: string;
+  threatOff: string;
+  linesLabel: string;
+  depthShort: string;
+  stepLabel: string;
+  stepTitle: string;
+  toggleBook: string;
+  toggleEngine: string;
+  toggleStrategy: string;
+  toggleThreat: string;
+  toggleBookTitle: string;
+  toggleEngineTitle: string;
+  toggleStrategyTitle: string;
+  toggleThreatTitle: string;
+  gpsRouteAria: (n: number) => string;
+  gpsCloseTitle: (n: number) => string;
+  gpsOpenTitle: (n: number) => string;
+  // Opening Panel
+  inBook: string;
+  outOfBook: string;
+  targetPrefix: string;
+  nextStepLabel: string;
+  targetComplete: string;
+  targetDeviated: string;
+  unpinTargetTitle: string;
+  activeVisionPrefix: string;
+  unpinVisionTitle: string;
+  tabBook: string;
+  tabStrategy: string;
+  tabOpenings: string;
+  bookMovesHint: string;
+  wdlHeader: string;
+  outOfTheoryTitle: string;
+  outOfTheoryDesc: string;
+  viewDynamicStrategy: string;
+  posStrategyHint: string;
+  details: string;
+  structure: string;
+  king: string;
+  material: string;
+  strategyClickHint: string;
+  unpin: string;
+  visionLabel: string;
+  whitePlan: string;
+  blackPlan: string;
+  searchOpeningPlaceholder: string;
+  filterAll: string;
+  filterSaved: string;
+  filterGambit: string;
+  filterTrap: string;
+  filterFlank: string;
+  gambitBadge: string;
+  trapBadge: string;
+  trapLevel1: string;
+  trapLevel2: string;
+  trapLevel3: string;
+  activateVisionBtn: string;
+  activeVisionBtn: string;
+  trapGpsToggle: string;
+  trapGpsToggleTitle: string;
+  trapEngineAnalysis: string;
+  trapPayoffLabel: string;
+  trapDefenseLabel: string;
+  trapBaitLabel: string;
+  trapPlayVisionBtn: string;
+  trapGpsRouteSourceLine: string;
+  trapGpsRouteSourcePunish: string;
+  trapGpsRouteSourceRecovery: string;
+  trapGpsEmpty: string;
+  trapGoalsTitle: string;
+  trapAllowInaccuracy: string;
+  trapAllowInaccuracyTitle: string;
+  trapInaccuracyBadge: string;
+  toleranceLabel: string;
+  toleranceTitle: string;
+  hybridSynced: string;
+  hybridWithinTolerance: string;
+  hybridExceedsTolerance: string;
+  hybridDynamicEngine: string;
+  hybridComplete: string;
+  hybridWaiting: string;
+  gambitGoalsTitle: string;
+  objectiveBestBadge: string;
+  objectivePickPrefix: string;
+  goalAchieved: string;
+  goalInProgress: string;
+  goalAtRisk: string;
+  vsBestLabel: string;
+  validatingMoves: string;
+  removeBookmark: string;
+  addBookmark: string;
+  targetBtnActive: string;
+  targetBtn: string;
+  targetBtnTitle: string;
+  emptySavedOpenings: string;
+  emptyMatchingOpenings: string;
+  headerBookSearchPlaceholder: string;
+  allBooksOption: string;
+  selectedBookTag: string;
+  resetToBookStart: string;
+  whiteWinTooltip: (pct: number) => string;
+  drawTooltip: (pct: number) => string;
+  blackWinTooltip: (pct: number) => string;
+  // PGN/FEN modal
+  pgnModalTitle: string;
+  closeDialog: string;
+  currentFenLabel: string;
+  currentPgnLabel: string;
+  copy: string;
+  copied: string;
+  copyError: string;
+  loadFromFen: string;
+  loadFenBtn: string;
+  loadFromPgn: string;
+  importPgnBtn: string;
+  invalidFen: string;
+  emptyPgn: string;
+  invalidPgn: string;
+}
+
+export const TRANSLATIONS: Record<AppLanguage, Translations> = {
+  en: {
+    navAnalysis: 'Analysis',
+    navOpenings: 'Vision',
+    navStrategy: 'Strategy',
+    navImportPgn: 'Import PGN',
+    btnStartPos: 'Start Position',
+    settingsTitle: 'Settings',
+    settingsAria: 'Board, sound, language, and PGN/FEN settings',
+    settingsLanguage: 'Language',
+    settingsBoardTheme: 'Board Theme',
+    settingsSound: 'Piece Sound',
+    soundOn: 'On',
+    soundOff: 'Off',
+    settingsPgnFen: 'Import / Export PGN & FEN',
+    white: 'White',
+    black: 'Black',
+    checkmate: 'Checkmate',
+    wins: 'wins',
+    stalemate: 'Stalemate — Draw',
+    threefold: 'Threefold repetition — Draw',
+    insufficient: 'Insufficient material — Draw',
+    draw: 'Game drawn',
+    check: 'Check!',
+    turn: 'Turn',
+    legendBook: 'Book',
+    legendEngine: 'Engine',
+    legendThreat: 'Threat',
+    legendVision: 'Vision',
+    movesUnit: 'moves',
+    closeGps: 'Close GPS route',
+    closeGoal: 'Close strategic goal',
+    arrowGoalHint: 'Click an arrow shaft on the board to see its strategic goal.',
+    strategicGoal: 'Strategic Goal',
+    betterMovePrefix: 'Better',
+    evalTitle: 'Engine Eval',
+    choosePromotion: 'Choose promotion',
+    promoteTo: 'Promote to',
+    cancel: 'Cancel',
+    flipBoard: 'Flip board (F)',
+    firstMove: 'First move (Home)',
+    prevMove: 'Previous move (←)',
+    nextMove: 'Next move (→)',
+    lastMove: 'Last move (End)',
+    resetBoard: 'Reset to start position',
+    moveStripEmpty: 'Moves appear right-to-left here',
+    moveListAria: 'Move list',
+    altVariations: 'Alternative variations',
+    review: 'Review',
+    stop: 'Stop',
+    reviewStopTitle: 'Stop automatic Stockfish review',
+    reviewStartTitle: 'Analyze all moves with Stockfish to compute classifications & accuracy',
+    statsSummaryAria: (side) => `${side} move classifications and Stockfish accuracy summary`,
+    statsSideTooltip: (side, a, t) => `Showing ${side} classifications: ${a} of ${t} moves analyzed`,
+    statsClassTooltip: (label, side, c) => `${label} (${side}): ${c} move${c === 1 ? '' : 's'}`,
+    enableStockfishAria: 'Toggle Stockfish engine',
+    loadingWasm: 'Loading WebAssembly…',
+    depth: 'Depth',
+    npsUnit: 'N/s',
+    analyzing: 'Analyzing',
+    done: 'Done',
+    engineOff: 'Engine off',
+    playBestTitle: (m) => `Play best move: ${m}`,
+    playBtn: 'Play',
+    restartStockfish: 'Reload Stockfish',
+    wdlTooltip: (w, d, b) => `White win ${w}% · Draw ${d}% · Black win ${b}%`,
+    calculatingLines: 'Calculating best lines…',
+    preparingWasm: 'Preparing Stockfish WASM…',
+    engineOffHint: 'Toggle on above to view evaluation and analysis arrows.',
+    checkingThreats: 'Checking opponent threats…',
+    noThreat: 'No major direct threat',
+    threatOff: 'Magenta threat arrows off',
+    linesLabel: 'Lines',
+    depthShort: 'Depth',
+    stepLabel: 'Step',
+    stepTitle: 'Engine strength & depth step percentage (default 70%)',
+    toggleBook: 'Book',
+    toggleEngine: 'Engine',
+    toggleStrategy: 'Strategy',
+    toggleThreat: 'Threat',
+    toggleBookTitle: 'Show/hide gray opening book arrows',
+    toggleEngineTitle: 'Show/hide Stockfish analysis arrows',
+    toggleStrategyTitle: 'Show/hide positional strategy arrows',
+    toggleThreatTitle: 'Show/hide magenta threat arrows',
+    gpsRouteAria: (n) => `GPS route for line ${n}`,
+    gpsCloseTitle: (n) => `Close GPS route #${n}`,
+    gpsOpenTitle: (n) => `Show dashed GPS route #${n}`,
+    inBook: 'In book',
+    outOfBook: 'Out of book',
+    targetPrefix: 'Target',
+    nextStepLabel: 'Next move',
+    targetComplete: 'Target opening pattern complete',
+    targetDeviated: 'Off target line — follow book strategy',
+    unpinTargetTitle: 'Clear target opening',
+    activeVisionPrefix: 'Active vision',
+    unpinVisionTitle: 'Unpin permanent vision arrow',
+    tabBook: 'Book',
+    tabStrategy: 'Strategy',
+    tabOpenings: 'Vision',
+    bookMovesHint: 'Book moves · gray arrows',
+    wdlHeader: 'W / D / B',
+    outOfTheoryTitle: 'Position left main book theory',
+    outOfTheoryDesc: 'Use dynamic Book Strategy below to pin a permanent vision arrow based on piece placement.',
+    viewDynamicStrategy: 'View Dynamic Strategy',
+    posStrategyHint: 'Position Strategy (click for Vision)',
+    details: 'Details',
+    structure: 'Structure',
+    king: 'King',
+    material: 'Material',
+    strategyClickHint: 'Click a strategy to pin a permanent vision arrow',
+    unpin: 'Unpin',
+    visionLabel: 'Vision',
+    whitePlan: 'White Plan',
+    blackPlan: 'Black Plan',
+    searchOpeningPlaceholder: 'Search trap, opening, or ECO…',
+    filterAll: 'All',
+    filterSaved: 'Saved',
+    filterGambit: 'Gambit',
+    filterTrap: 'Trap',
+    filterFlank: 'Flank',
+    gambitBadge: 'Gambit',
+    trapBadge: 'Trap',
+    trapLevel1: 'Beginner',
+    trapLevel2: 'Intermediate',
+    trapLevel3: 'Advance',
+    activateVisionBtn: 'Activate',
+    activeVisionBtn: 'Active',
+    trapGpsToggle: 'Trap GPS',
+    trapGpsToggleTitle: 'Show/hide multi-step Trap GPS path on the board',
+    trapEngineAnalysis: 'Engine Trap GPS Analysis',
+    trapPayoffLabel: 'Target',
+    trapDefenseLabel: 'Engine Defense',
+    trapBaitLabel: 'Trap Bait',
+    trapPlayVisionBtn: 'Play Vision',
+    trapGpsRouteSourceLine: 'Trap GPS Route',
+    trapGpsRouteSourcePunish: 'Stockfish Strike GPS',
+    trapGpsRouteSourceRecovery: 'Engine Recovery GPS',
+    trapGpsEmpty: 'Waiting for Stockfish evaluation…',
+    trapGoalsTitle: 'Trap Goals',
+    trapAllowInaccuracy: 'Allow Inaccuracy (?!)',
+    trapAllowInaccuracyTitle: 'Allow engine inaccuracies (?! within tolerance) when steering toward the trap goal',
+    trapInaccuracyBadge: '?! Inaccuracy OK',
+    toleranceLabel: 'Tolerance',
+    toleranceTitle: 'Maximum eval gap vs Stockfish #1 before switching from book to dynamic engine',
+    hybridSynced: 'Matches Stockfish #1',
+    hybridWithinTolerance: 'Within score tolerance',
+    hybridExceedsTolerance: 'Exceeds tolerance — switch to Stockfish',
+    hybridDynamicEngine: 'Dynamic Stockfish Mode — goal active',
+    hybridComplete: 'Book done — Stockfish drives objective',
+    hybridWaiting: 'Checking with Stockfish…',
+    gambitGoalsTitle: 'Gambit Objectives',
+    objectiveBestBadge: 'Best for Goal',
+    objectivePickPrefix: 'Goal pick',
+    goalAchieved: 'On target',
+    goalInProgress: 'Active',
+    goalAtRisk: 'At risk',
+    vsBestLabel: 'vs best',
+    validatingMoves: 'Scoring book…',
+    removeBookmark: 'Remove opening bookmark',
+    addBookmark: 'Bookmark this opening',
+    targetBtnActive: 'Active',
+    targetBtn: 'Target',
+    targetBtnTitle: 'Set as target pattern so a vision arrow guides this opening',
+    emptySavedOpenings: 'No bookmarked openings yet. Click the bookmark icon on any opening.',
+    emptyMatchingOpenings: 'No matching openings.',
+    headerBookSearchPlaceholder: 'Search & select book (e.g. Grob Gambit)…',
+    allBooksOption: 'All Books (General)',
+    selectedBookTag: 'Active book',
+    resetToBookStart: 'Start from this book',
+    whiteWinTooltip: (pct) => `White wins ${pct}%`,
+    drawTooltip: (pct) => `Draw ${pct}%`,
+    blackWinTooltip: (pct) => `Black wins ${pct}%`,
+    pgnModalTitle: 'Import & Export FEN / PGN',
+    closeDialog: 'Close dialog',
+    currentFenLabel: 'Current Position FEN',
+    currentPgnLabel: 'Current Game PGN',
+    copy: 'Copy',
+    copied: 'Copied',
+    copyError: 'Failed to copy to clipboard.',
+    loadFromFen: 'Load from FEN',
+    loadFenBtn: 'Load FEN',
+    loadFromPgn: 'Load from PGN',
+    importPgnBtn: 'Import PGN Notation',
+    invalidFen: 'Invalid FEN format. Please check your piece placement.',
+    emptyPgn: 'PGN does not contain any valid moves.',
+    invalidPgn: 'Could not parse PGN. Ensure notation follows standard SAN.',
+  },
+  id: {
+    navAnalysis: 'Analisis',
+    navOpenings: 'Vision',
+    navStrategy: 'Strategi',
+    navImportPgn: 'Impor PGN',
+    btnStartPos: 'Posisi Awal',
+    settingsTitle: 'Pengaturan',
+    settingsAria: 'Pengaturan bahasa, papan, suara, dan PGN/FEN',
+    settingsLanguage: 'Bahasa',
+    settingsBoardTheme: 'Warna Papan',
+    settingsSound: 'Suara Bidak',
+    soundOn: 'Aktif',
+    soundOff: 'Mati',
+    settingsPgnFen: 'Impor / Ekspor PGN & FEN',
+    white: 'Putih',
+    black: 'Hitam',
+    checkmate: 'Skakmat',
+    wins: 'menang',
+    stalemate: 'Pat (Stalemate) — Seri',
+    threefold: 'Pengulangan tiga kali — Seri',
+    insufficient: 'Material tidak cukup — Seri',
+    draw: 'Permainan seri',
+    check: 'Skak!',
+    turn: 'Giliran',
+    legendBook: 'Panah Book',
+    legendEngine: 'Panah Mesin',
+    legendThreat: 'Ancaman',
+    legendVision: 'Visi',
+    movesUnit: 'langkah',
+    closeGps: 'Tutup jalur GPS',
+    closeGoal: 'Tutup tujuan strategi',
+    arrowGoalHint: 'Klik batang panah di papan untuk melihat tujuan strategi langkah tersebut.',
+    strategicGoal: 'Tujuan Strategi',
+    betterMovePrefix: 'Lebih baik',
+    evalTitle: 'Evaluasi Mesin',
+    choosePromotion: 'Pilih promosi pion',
+    promoteTo: 'Promosi ke',
+    cancel: 'Batal',
+    flipBoard: 'Putar papan (F)',
+    firstMove: 'Ke awal (Home)',
+    prevMove: 'Langkah sebelumnya (←)',
+    nextMove: 'Langkah berikutnya (→)',
+    lastMove: 'Langkah terakhir (End)',
+    resetBoard: 'Ulang dari posisi awal',
+    moveStripEmpty: 'Langkah akan muncul dari kanan ke kiri di sini',
+    moveListAria: 'Daftar langkah',
+    altVariations: 'Variasi alternatif',
+    review: 'Tinjau',
+    stop: 'Henti',
+    reviewStopTitle: 'Hentikan tinjauan otomatis Stockfish',
+    reviewStartTitle: 'Analisis semua langkah dengan Stockfish untuk menghitung klasifikasi & akurasi',
+    statsSummaryAria: (side) => `Ringkasan klasifikasi ${side} dan akurasi analisis Stockfish`,
+    statsSideTooltip: (side, a, t) => `Klasifikasi ditampilkan untuk ${side}: ${a} dari ${t} langkah sudah dianalisis`,
+    statsClassTooltip: (label, side, c) => `${label} (${side}): ${c} langkah`,
+    enableStockfishAria: 'Aktifkan mesin Stockfish',
+    loadingWasm: 'Memuat WebAssembly…',
+    depth: 'Kedalaman',
+    npsUnit: 'N/d',
+    analyzing: 'Menganalisis',
+    done: 'Selesai',
+    engineOff: 'Mesin nonaktif',
+    playBestTitle: (m) => `Mainkan langkah terbaik: ${m}`,
+    playBtn: 'Main',
+    restartStockfish: 'Muat ulang Stockfish',
+    wdlTooltip: (w, d, b) => `Menang Putih ${w}% · Seri ${d}% · Menang Hitam ${b}%`,
+    calculatingLines: 'Menghitung variasi terbaik…',
+    preparingWasm: 'Menyiapkan Stockfish WASM…',
+    engineOffHint: 'Nyalakan sakelar di atas untuk melihat evaluasi dan panah analisis.',
+    checkingThreats: 'Memeriksa ancaman lawan…',
+    noThreat: 'Tidak ada ancaman langsung yang besar',
+    threatOff: 'Panah ancaman magenta nonaktif',
+    linesLabel: 'Jalur',
+    depthShort: 'Dalam',
+    stepLabel: 'Step',
+    stepTitle: 'Persentase langkah kekuatan & kedalaman engine (default 70%)',
+    toggleBook: 'Book',
+    toggleEngine: 'Mesin',
+    toggleStrategy: 'Strategi',
+    toggleThreat: 'Ancaman',
+    toggleBookTitle: 'Tampilkan/sembunyikan panah buku pembukaan warna abu-abu',
+    toggleEngineTitle: 'Tampilkan/sembunyikan panah analisis Stockfish',
+    toggleStrategyTitle: 'Tampilkan/sembunyikan panah strategi posisi',
+    toggleThreatTitle: 'Tampilkan/sembunyikan panah ancaman lawan (magenta)',
+    gpsRouteAria: (n) => `Rute GPS variasi ${n}`,
+    gpsCloseTitle: (n) => `Tutup rute GPS #${n}`,
+    gpsOpenTitle: (n) => `Tampilkan rute GPS putus-putus #${n}`,
+    inBook: 'Dalam buku',
+    outOfBook: 'Di luar buku',
+    targetPrefix: 'Target',
+    nextStepLabel: 'Langkah berikut',
+    targetComplete: 'Pola target pembukaan selesai',
+    targetDeviated: 'Di luar jalur target — ikuti strategi buku',
+    unpinTargetTitle: 'Lepas target pembukaan',
+    activeVisionPrefix: 'Visi aktif',
+    unpinVisionTitle: 'Lepas panah visi permanen',
+    tabBook: 'Buku',
+    tabStrategy: 'Strategi',
+    tabOpenings: 'Vision',
+    bookMovesHint: 'Langkah buku · panah abu-abu',
+    wdlHeader: 'P / S / H',
+    outOfTheoryTitle: 'Posisi telah keluar dari jalur buku utama',
+    outOfTheoryDesc: 'Gunakan Strategi Buku dinamis di bawah untuk menyematkan panah visi permanen sesuai lokasi bidak saat ini.',
+    viewDynamicStrategy: 'Lihat Strategi Buku Dinamis',
+    posStrategyHint: 'Strategi Posisi (klik untuk Visi)',
+    details: 'Detail',
+    structure: 'Struktur',
+    king: 'Raja',
+    material: 'Material',
+    strategyClickHint: 'Klik strategi untuk mengunci panah visi permanen',
+    unpin: 'Lepas',
+    visionLabel: 'Visi',
+    whitePlan: 'Rencana Putih',
+    blackPlan: 'Rencana Hitam',
+    searchOpeningPlaceholder: 'Cari trap, pembukaan, atau ECO…',
+    filterAll: 'Semua',
+    filterSaved: 'Simpan',
+    filterGambit: 'Gambit',
+    filterTrap: 'Trap',
+    filterFlank: 'Sayap',
+    gambitBadge: 'Gambit',
+    trapBadge: 'Trap',
+    trapLevel1: 'Pemula',
+    trapLevel2: 'Menengah',
+    trapLevel3: 'Advance',
+    activateVisionBtn: 'Aktifkan',
+    activeVisionBtn: 'Aktif',
+    trapGpsToggle: 'GPS Trap',
+    trapGpsToggleTitle: 'Tampilkan/sembunyikan jalur multi-langkah Trap GPS di papan',
+    trapEngineAnalysis: 'Analisis Engine Trap GPS',
+    trapPayoffLabel: 'Target',
+    trapDefenseLabel: 'Antisipasi Engine',
+    trapBaitLabel: 'Umpan Trap',
+    trapPlayVisionBtn: 'Main Vision',
+    trapGpsRouteSourceLine: 'Jalur Trap GPS',
+    trapGpsRouteSourcePunish: 'GPS Eksekusi Stockfish',
+    trapGpsRouteSourceRecovery: 'GPS Pemulihan Engine',
+    trapGpsEmpty: 'Menunggu analisis Stockfish…',
+    trapGoalsTitle: 'Goal Trap',
+    trapAllowInaccuracy: 'Izinkan Inakurasi (?!)',
+    trapAllowInaccuracyTitle: 'Izinkan langkah kurang akurat di engine (?!) selama masih dalam toleransi dan mengejar goal trap',
+    trapInaccuracyBadge: '?! Inakurasi OK',
+    toleranceLabel: 'Toleransi',
+    toleranceTitle: 'Batas selisih evaluasi dari #1 Stockfish sebelum beralih ke langkah dinamis mesin',
+    hybridSynced: 'Cocok dengan #1 Stockfish',
+    hybridWithinTolerance: 'Dalam toleransi skor',
+    hybridExceedsTolerance: 'Lewati toleransi — beralih ke Stockfish',
+    hybridDynamicEngine: 'Mode Dinamis Stockfish — tujuan aktif',
+    hybridComplete: 'Buku selesai — Stockfish kawal tujuan',
+    hybridWaiting: 'Menilai dengan Stockfish…',
+    gambitGoalsTitle: 'Tujuan Gambit',
+    objectiveBestBadge: 'Terbaik Tujuan',
+    objectivePickPrefix: 'Rekomendasi tujuan',
+    goalAchieved: 'Tercapai',
+    goalInProgress: 'Berjalan',
+    goalAtRisk: 'Perhatian',
+    vsBestLabel: 'vs terbaik',
+    validatingMoves: 'Menilai buku…',
+    removeBookmark: 'Hapus bookmark pembukaan',
+    addBookmark: 'Bookmark pembukaan ini',
+    targetBtnActive: 'Aktif',
+    targetBtn: 'Target',
+    targetBtnTitle: 'Jadikan pola target agar panah selalu memandu langkah pembukaan ini',
+    emptySavedOpenings: 'Belum ada pembukaan yang di-bookmark. Klik ikon bookmark pada daftar pembukaan.',
+    emptyMatchingOpenings: 'Tidak ada pembukaan yang cocok.',
+    headerBookSearchPlaceholder: 'Cari & pilih book (mis. Grob Gambit)…',
+    allBooksOption: 'Semua Book (Umum)',
+    selectedBookTag: 'Book aktif',
+    resetToBookStart: 'Mulai dari book ini',
+    whiteWinTooltip: (pct) => `Putih menang ${pct}%`,
+    drawTooltip: (pct) => `Seri ${pct}%`,
+    blackWinTooltip: (pct) => `Hitam menang ${pct}%`,
+    pgnModalTitle: 'Impor & Ekspor FEN / PGN',
+    closeDialog: 'Tutup dialog',
+    currentFenLabel: 'FEN Posisi Saat Ini',
+    currentPgnLabel: 'PGN Permainan Saat Ini',
+    copy: 'Salin',
+    copied: 'Disalin',
+    copyError: 'Gagal menyalin ke papan klip.',
+    loadFromFen: 'Muat dari FEN',
+    loadFenBtn: 'Muat FEN',
+    loadFromPgn: 'Muat dari PGN',
+    importPgnBtn: 'Impor Notasi PGN',
+    invalidFen: 'Format FEN tidak valid. Periksa kembali posisi bidak Anda.',
+    emptyPgn: 'PGN tidak mengandung langkah yang valid.',
+    invalidPgn: 'Format PGN tidak dapat dibaca. Pastikan notasi sesuai standar SAN.',
+  },
+};

@@ -1,0 +1,2212 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Chess } from 'chess.js';
+import { FileText, Globe, MoreVertical, Volume2, VolumeX, X } from 'lucide-react';
+import { ChessBoard } from './components/ChessBoard';
+import { EnginePanel } from './components/EnginePanel';
+import { OpeningPanel, type TargetOpeningStatus } from './components/OpeningPanel';
+import {
+  AnalysisStatsBar,
+  BoardNavBar,
+  MoveListPanel,
+  MoveStrip,
+  type ActiveMoveSummary,
+} from './components/MoveListPanel';
+import { PgnFenModal } from './components/PgnFenModal';
+import { lookupOpeningBook, normalizeFenKey, OPENING_PRESETS } from './data/openings';
+import { analyzePositionStrategy } from './utils/bookStrategy';
+import {
+  CLASSIFICATION_META,
+  classifyMoveNode,
+  computeMainlineStats,
+} from './utils/moveClassification';
+import { useStockfish } from './hooks/useStockfish';
+import { useThreatEngine } from './hooks/useThreatEngine';
+import { useBookValidator } from './hooks/useBookValidator';
+import {
+  computeHybridDecision,
+  evaluateGambitGoals,
+  formatCpDelta,
+  formatScoreForDisplay,
+  isPresetGambit,
+  pickObjectiveAlignedEngineLine,
+} from './utils/gambitEvaluator';
+import { analyzeActiveTrap } from './utils/trapAnalyzer';
+import { playChessSound } from './utils/audio';
+import {
+  CLASSIFICATION_LABELS,
+  THEME_LABELS,
+  TRANSLATIONS,
+  type AppLanguage,
+} from './utils/i18n';
+import {
+  BOARD_THEMES,
+  BoardArrow,
+  BoardColorTheme,
+  BookMoveCandidate,
+  BookMoveEval,
+  EngineLine,
+  HighlightColor,
+  MoveNode,
+  OpeningPreset,
+  SquareHighlight,
+  StrategySuggestion,
+} from './types/chess';
+
+const INITIAL_FEN = new Chess().fen();
+const STORAGE_KEY = 'caturlab_prefs_v1';
+
+interface StoredPrefs {
+  language: AppLanguage;
+  theme: BoardColorTheme;
+  soundEnabled: boolean;
+  showBookArrows: boolean;
+  showEngineArrows: boolean;
+  showStrategyArrows: boolean;
+  showThreatArrows: boolean;
+  multiPv: number;
+  targetDepth: number;
+  engineStepPct: number;
+  bookmarkedOpenings: string[];
+  targetOpeningId: string | null;
+  scoreToleranceCp: number;
+  allowTrapInaccuracy: boolean;
+}
+
+function loadPrefs(): StoredPrefs {
+  const defaults: StoredPrefs = {
+    language: 'en',
+    theme: 'brown',
+    soundEnabled: true,
+    showBookArrows: true,
+    showEngineArrows: true,
+    showStrategyArrows: false,
+    showThreatArrows: true,
+    multiPv: 3,
+    targetDepth: 18,
+    engineStepPct: 70,
+    bookmarkedOpenings: [],
+    targetOpeningId: null,
+    scoreToleranceCp: 150,
+    allowTrapInaccuracy: true,
+  };
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    return {
+      ...defaults,
+      ...parsed,
+      language: parsed.language === 'id' ? 'id' : 'en',
+      engineStepPct:
+        typeof parsed.engineStepPct === 'number' &&
+        parsed.engineStepPct >= 10 &&
+        parsed.engineStepPct <= 100
+          ? parsed.engineStepPct
+          : 70,
+      bookmarkedOpenings: Array.isArray(parsed.bookmarkedOpenings)
+        ? parsed.bookmarkedOpenings.filter((id: unknown): id is string => typeof id === 'string')
+        : [],
+      targetOpeningId:
+        typeof parsed.targetOpeningId === 'string' ? parsed.targetOpeningId : null,
+      scoreToleranceCp:
+        typeof parsed.scoreToleranceCp === 'number' && parsed.scoreToleranceCp >= 50
+          ? parsed.scoreToleranceCp
+          : 150,
+      allowTrapInaccuracy:
+        typeof parsed.allowTrapInaccuracy === 'boolean' ? parsed.allowTrapInaccuracy : true,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function createRootNode(fen = INITIAL_FEN): MoveNode {
+  return {
+    id: 'root',
+    fen,
+    san: null,
+    uci: null,
+    ply: 0,
+    parentId: null,
+    childrenIds: [],
+  };
+}
+
+const USER_ARROW_COLORS: Record<HighlightColor, string> = {
+  green: '#15781b',
+  red: '#9c2525',
+  blue: '#1b6ea8',
+  amber: '#d98a12',
+};
+
+const PIECE_NAMES: Record<AppLanguage, Record<string, string>> = {
+  en: {
+    p: 'pawn',
+    n: 'knight',
+    b: 'bishop',
+    r: 'rook',
+    q: 'queen',
+    k: 'king',
+  },
+  id: {
+    p: 'pion',
+    n: 'kuda',
+    b: 'gajah',
+    r: 'benteng',
+    q: 'menteri',
+    k: 'raja',
+  },
+};
+
+function describeEngineLineGoal(fen: string, line: EngineLine, lang: AppLanguage): string {
+  const replay = new Chess(fen);
+  const side = replay.turn() === 'w' ? 1 : -1;
+  const firstSan = line.pvSan[0] || '';
+  const previewMoves = line.pvSan.slice(0, 5).join(' → ');
+  const pieceNames = PIECE_NAMES[lang];
+
+  if (line.scoreType === 'mate') {
+    const absM = Math.abs(line.scoreValue);
+    const winning = (line.scoreValue > 0 ? 1 : -1) === side;
+    if (line.pvSan[0] === 'Skakmat' || line.pvSan[0] === 'Checkmate' || absM === 0) {
+      return lang === 'en' ? 'Immediate checkmate.' : 'Posisi skakmat langsung.';
+    }
+    if (lang === 'en') {
+      return winning
+        ? `Forces checkmate in ${absM} move${absM === 1 ? '' : 's'} (${previewMoves}).`
+        : `Delays opponent checkmate threat (${absM} move${absM === 1 ? '' : 's'}).`;
+    }
+    return winning
+      ? `Mengarahkan skakmat paksa dalam ${absM} langkah (${previewMoves}).`
+      : `Bertahan memperlambat ancaman skakmat lawan (${absM} langkah).`;
+  }
+
+  let firstMv = null;
+  try {
+    const uci = line.pvUci[0];
+    if (uci && uci.length >= 4) {
+      firstMv = replay.move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        promotion: uci.length === 5 ? (uci[4] as 'q' | 'r' | 'b' | 'n') : undefined,
+      });
+    }
+  } catch {
+    firstMv = null;
+  }
+
+  const goals: string[] = [];
+  if (firstMv) {
+    if (lang === 'en') {
+      if (firstMv.flags.includes('k') || firstMv.flags.includes('q')) {
+        goals.push('Secures the king by castling and activates the rook');
+      } else if (firstMv.promotion) {
+        goals.push(`Promotes pawn to a ${pieceNames[firstMv.promotion] || 'piece'}`);
+      } else if (firstMv.captured) {
+        goals.push(`Captures opponent ${pieceNames[firstMv.captured] || 'piece'} on ${firstMv.to}`);
+      } else if (firstMv.piece === 'p' && ['d4', 'e4', 'd5', 'e5', 'c4', 'c5'].includes(firstMv.to)) {
+        goals.push(`Claims central space via ${firstMv.to}`);
+      } else if (['n', 'b'].includes(firstMv.piece)) {
+        goals.push(`Develops the ${pieceNames[firstMv.piece]} to ${firstMv.to} to build pressure`);
+      } else if (firstMv.piece === 'r' && ['d', 'e', 'c'].includes(firstMv.to[0])) {
+        goals.push(`Activates the rook on the open ${firstMv.to[0]}-file`);
+      } else if (firstMv.piece === 'q') {
+        goals.push(`Moves the queen to ${firstMv.to} for active pressure`);
+      } else {
+        goals.push(`Improves the position with ${firstSan}`);
+      }
+      if (replay.inCheck()) {
+        goals.push('with check');
+      }
+    } else {
+      if (firstMv.flags.includes('k') || firstMv.flags.includes('q')) {
+        goals.push('Mengamankan raja lewat rokade dan mengaktifkan benteng');
+      } else if (firstMv.promotion) {
+        goals.push(`Mempromosikan pion ke ${pieceNames[firstMv.promotion] || 'perwira'}`);
+      } else if (firstMv.captured) {
+        goals.push(`Memukul ${pieceNames[firstMv.captured] || 'bidak'} lawan di ${firstMv.to}`);
+      } else if (firstMv.piece === 'p' && ['d4', 'e4', 'd5', 'e5', 'c4', 'c5'].includes(firstMv.to)) {
+        goals.push(`Menguasai ruang pusat lewat ${firstMv.to}`);
+      } else if (['n', 'b'].includes(firstMv.piece)) {
+        goals.push(`Mengembangkan ${pieceNames[firstMv.piece]} ke ${firstMv.to} untuk menekan posisi`);
+      } else if (firstMv.piece === 'r' && ['d', 'e', 'c'].includes(firstMv.to[0])) {
+        goals.push(`Mengaktifkan benteng ke lajur terbuka ${firstMv.to[0]}`);
+      } else if (firstMv.piece === 'q') {
+        goals.push(`Menggeser menteri ke ${firstMv.to} untuk tekanan aktif`);
+      } else {
+        goals.push(`Memperbaiki posisi lewat ${firstSan}`);
+      }
+      if (replay.inCheck()) {
+        goals.push('sambil memberi skak');
+      }
+    }
+  } else if (firstSan) {
+    goals.push(lang === 'en' ? `Engine recommendation ${firstSan}` : `Rekomendasi ${firstSan}`);
+  }
+
+  const cpFromSide = line.scoreValue * side;
+  const evalSummary =
+    lang === 'en'
+      ? cpFromSide >= 200
+        ? 'creating a decisive advantage'
+        : cpFromSide >= 70
+        ? 'building a positional edge'
+        : cpFromSide <= -150
+        ? 'blunting opponent pressure'
+        : 'keeping active balance'
+      : cpFromSide >= 200
+      ? 'menciptakan keunggulan besar'
+      : cpFromSide >= 70
+      ? 'membangun keunggulan posisi'
+      : cpFromSide <= -150
+      ? 'meredam tekanan lawan'
+      : 'menjaga keseimbangan aktif';
+
+  const base = goals.join(' ');
+  return `${base}, ${evalSummary}${previewMoves ? ` (${previewMoves})` : ''}.`;
+}
+
+export function App() {
+  const initialPrefs = useMemo(() => loadPrefs(), []);
+
+  // Move tree state (supports full branching variations)
+  const [nodes, setNodes] = useState<Record<string, MoveNode>>(() => ({
+    root: createRootNode(),
+  }));
+  const [currentNodeId, setCurrentNodeId] = useState<string>('root');
+  const [nextIdCounter, setNextIdCounter] = useState<number>(1);
+
+  // UI & workspace state
+  const [orientation, setOrientation] = useState<'white' | 'black'>('white');
+  const [leftMode, setLeftMode] = useState<'explorer' | 'strategy' | 'repertoire'>('repertoire');
+  const [language, setLanguage] = useState<AppLanguage>(initialPrefs.language);
+  const t = TRANSLATIONS[language];
+  const [theme, setTheme] = useState<BoardColorTheme>(initialPrefs.theme);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(initialPrefs.soundEnabled);
+  const [engineEnabled, setEngineEnabled] = useState<boolean>(true);
+  const [multiPv, setMultiPv] = useState<number>(initialPrefs.multiPv);
+  const [targetDepth, setTargetDepth] = useState<number>(initialPrefs.targetDepth);
+  const [engineStepPct, setEngineStepPct] = useState<number>(initialPrefs.engineStepPct);
+  const [showBookArrows, setShowBookArrows] = useState<boolean>(initialPrefs.showBookArrows);
+  const [showEngineArrows, setShowEngineArrows] = useState<boolean>(initialPrefs.showEngineArrows);
+  const [showStrategyArrows, setShowStrategyArrows] = useState<boolean>(initialPrefs.showStrategyArrows);
+  const [showThreatArrows, setShowThreatArrows] = useState<boolean>(initialPrefs.showThreatArrows);
+  const [pgnModalOpen, setPgnModalOpen] = useState<boolean>(false);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const settingsMenuRef = useRef<HTMLDivElement>(null);
+
+  // Interactive hover, bookmark & permanent vision arrow state
+  const [bookmarkedIds, setBookmarkedIds] = useState<string[]>(initialPrefs.bookmarkedOpenings);
+  const [targetOpeningId, setTargetOpeningId] = useState<string | null>(initialPrefs.targetOpeningId);
+  const [showTrapGps, setShowTrapGps] = useState<boolean>(true);
+  const [scoreToleranceCp, setScoreToleranceCp] = useState<number>(initialPrefs.scoreToleranceCp);
+  const [allowTrapInaccuracy, setAllowTrapInaccuracy] = useState<boolean>(initialPrefs.allowTrapInaccuracy);
+  const [hoveredBookMove, setHoveredBookMove] = useState<BookMoveCandidate | null>(null);
+  const [hoveredEngineLine, setHoveredEngineLine] = useState<EngineLine | null>(null);
+  const [hoverThreat, setHoverThreat] = useState<boolean>(false);
+  const [pinnedStrategy, setPinnedStrategy] = useState<StrategySuggestion | null>(null);
+  const [hoveredStrategy, setHoveredStrategy] = useState<StrategySuggestion | null>(null);
+  const [activeGpsMultipv, setActiveGpsMultipv] = useState<number | null>(null);
+  const [selectedArrowGoal, setSelectedArrowGoal] = useState<{
+    title: string;
+    text: string;
+    color: string;
+  } | null>(null);
+  const [userArrows, setUserArrows] = useState<Array<{ from: string; to: string; color: HighlightColor }>>([]);
+  const [highlights, setHighlights] = useState<SquareHighlight[]>([]);
+  const [reviewQueue, setReviewQueue] = useState<string[] | null>(null);
+  const [reviewIndex, setReviewIndex] = useState<number>(0);
+  const [reviewReturnNodeId, setReviewReturnNodeId] = useState<string>('root');
+
+  // Keep <html lang> in sync with selected language
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
+
+  // Save preferences to localStorage
+  useEffect(() => {
+    try {
+      const prefs: StoredPrefs = {
+        language,
+        theme,
+        soundEnabled,
+        showBookArrows,
+        showEngineArrows,
+        showStrategyArrows,
+        showThreatArrows,
+        multiPv,
+        targetDepth,
+        engineStepPct,
+        bookmarkedOpenings: bookmarkedIds,
+        targetOpeningId,
+        scoreToleranceCp,
+        allowTrapInaccuracy,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [
+    language,
+    theme,
+    soundEnabled,
+    showBookArrows,
+    showEngineArrows,
+    showStrategyArrows,
+    showThreatArrows,
+    multiPv,
+    targetDepth,
+    engineStepPct,
+    bookmarkedIds,
+    targetOpeningId,
+    scoreToleranceCp,
+    allowTrapInaccuracy,
+  ]);
+
+  const currentNode = nodes[currentNodeId] || nodes.root;
+  const currentFen = currentNode.fen;
+
+  // Build current move history SAN list from root to current node
+  const moveHistorySan = useMemo(() => {
+    const history: string[] = [];
+    let cursor: MoveNode | undefined = currentNode;
+    while (cursor && cursor.parentId) {
+      if (cursor.san) history.push(cursor.san);
+      cursor = nodes[cursor.parentId];
+    }
+    return history.reverse();
+  }, [currentNode, nodes]);
+
+  const currentChess = useMemo(() => new Chess(currentFen), [currentFen]);
+
+  // Real Stockfish WASM Web Worker engine
+  const { state: engineState, restart: restartEngine } = useStockfish({
+    fen: currentFen,
+    enabled: engineEnabled,
+    multiPv,
+    targetDepth,
+    engineStepPct,
+    lang: language,
+  });
+
+  // Real null-move Threat Engine (magenta arrows with Chessis-style severity classification)
+  const { threat: currentThreat, loading: threatLoading } = useThreatEngine({
+    fen: currentFen,
+    enabled: engineEnabled && showThreatArrows && !reviewQueue,
+    mainEvalLine: engineState.evaluatedFen === currentFen ? engineState.lines[0] || null : null,
+    lang: language,
+  });
+
+  // Transposition-aware Opening Book lookup (filtered to selected book when chosen)
+  const bookInfo = useMemo(
+    () => lookupOpeningBook(currentFen, moveHistorySan, targetOpeningId, language),
+    [currentFen, language, moveHistorySan, targetOpeningId]
+  );
+
+  // Dynamic Book Strategy analysis adapting to exact board piece placement
+  const strategyReport = useMemo(
+    () => analyzePositionStrategy(currentChess, bookInfo, language),
+    [bookInfo, currentChess, language]
+  );
+
+  // Transposition-safe Target Opening progress & next guided Vision Arrow move
+  const targetOpeningStatus = useMemo<TargetOpeningStatus | null>(() => {
+    if (!targetOpeningId) return null;
+    const preset = OPENING_PRESETS.find((p) => p.id === targetOpeningId);
+    if (!preset) return null;
+
+    const replay = new Chess();
+    const stepMap = new Map<
+      string,
+      {
+        stepIndex: number;
+        nextMove?: {
+          from: string;
+          to: string;
+          uci: string;
+          san: string;
+          moveNumberLabel: string;
+        };
+      }
+    >();
+
+    for (let i = 0; i < preset.moves.length; i++) {
+      const fenKey = normalizeFenKey(replay.fen());
+      let mv;
+      try {
+        mv = replay.move(preset.moves[i]);
+      } catch {
+        break;
+      }
+      if (!mv) break;
+      const moveNumberLabel = `${Math.floor(i / 2) + 1}.${i % 2 === 0 ? '' : '..'}`;
+      if (!stepMap.has(fenKey)) {
+        stepMap.set(fenKey, {
+          stepIndex: i,
+          nextMove: {
+            from: mv.from,
+            to: mv.to,
+            uci: mv.from + mv.to + (mv.promotion || ''),
+            san: mv.san,
+            moveNumberLabel,
+          },
+        });
+      }
+    }
+    const finalKey = normalizeFenKey(replay.fen());
+    if (!stepMap.has(finalKey)) {
+      stepMap.set(finalKey, { stepIndex: preset.moves.length });
+    }
+
+    const currentKey = normalizeFenKey(currentFen);
+    const match = stepMap.get(currentKey);
+    if (!match) {
+      return {
+        preset,
+        status: 'deviated',
+        stepIndex: 0,
+        totalSteps: preset.moves.length,
+      };
+    }
+    if (!match.nextMove) {
+      return {
+        preset,
+        status: 'complete',
+        stepIndex: match.stepIndex,
+        totalSteps: preset.moves.length,
+      };
+    }
+    return {
+      preset,
+      status: 'on-track',
+      stepIndex: match.stepIndex,
+      totalSteps: preset.moves.length,
+      nextMove: match.nextMove,
+    };
+  }, [currentFen, targetOpeningId]);
+
+  const currentEngineLines = useMemo(
+    () => (engineState.evaluatedFen === currentFen ? engineState.lines : []),
+    [currentFen, engineState.evaluatedFen, engineState.lines]
+  );
+
+  // Keep EvalBar smoothly pinned to the last known score during the brief ms gap while Stockfish restarts on a new move
+  const lastEvalLineRef = useRef<EngineLine | null>(null);
+  if (!engineEnabled) {
+    lastEvalLineRef.current = null;
+  } else if (engineState.lines.length > 0) {
+    lastEvalLineRef.current = engineState.lines[0];
+  } else if (!engineState.analyzing) {
+    lastEvalLineRef.current = null;
+  }
+  const stableEvalLine = engineEnabled
+    ? engineState.lines[0] ?? (engineState.analyzing ? lastEvalLineRef.current : null)
+    : null;
+
+  // Validate target opening move + visible book candidates via Stockfish searchmoves when absent from MultiPV
+  const validatorCandidates = useMemo(() => {
+    const ucis: string[] = [];
+    if (targetOpeningStatus?.status === 'on-track' && targetOpeningStatus.nextMove?.uci) {
+      ucis.push(targetOpeningStatus.nextMove.uci);
+    }
+    for (const c of bookInfo.candidates.slice(0, 5)) {
+      ucis.push(c.uci);
+    }
+    return ucis;
+  }, [bookInfo.candidates, targetOpeningStatus]);
+
+  const { evals: searchmovesEvals, validating: validatingBook } = useBookValidator({
+    fen: currentFen,
+    enabled: engineEnabled && !reviewQueue && validatorCandidates.length > 0,
+    candidateUcis: validatorCandidates,
+    mainLines: currentEngineLines,
+  });
+
+  // Merged Stockfish scores for all book candidates (MultiPV hits first, then searchmoves)
+  const bookMoveEvals = useMemo<Record<string, BookMoveEval>>(() => {
+    const merged: Record<string, BookMoveEval> = { ...searchmovesEvals };
+    for (const line of currentEngineLines) {
+      const uci = line.pvUci[0];
+      if (!uci || uci.length < 4) continue;
+      merged[uci] = {
+        uci,
+        scoreType: line.scoreType,
+        scoreValue: line.scoreValue,
+        depth: line.depth,
+        source: 'multipv',
+      };
+    }
+    return merged;
+  }, [currentEngineLines, searchmovesEvals]);
+
+  // Hybrid Book + Stockfish tolerance decision for the pinned target opening
+  const hybridDecision = useMemo(() => {
+    if (!targetOpeningStatus) return null;
+    return computeHybridDecision({
+      targetStatus: targetOpeningStatus.status,
+      targetNextUci: targetOpeningStatus.nextMove?.uci,
+      fen: currentFen,
+      engineLines: currentEngineLines,
+      validatedEvals: bookMoveEvals,
+      toleranceCp: scoreToleranceCp,
+    });
+  }, [bookMoveEvals, currentEngineLines, currentFen, scoreToleranceCp, targetOpeningStatus]);
+
+  // Live gambit objective tracker (applies dynamically to ALL gambits, even after opponent deviates!)
+  const gambitGoals = useMemo(() => {
+    if (!targetOpeningStatus || !isPresetGambit(targetOpeningStatus.preset)) return [];
+    return evaluateGambitGoals(
+      currentChess,
+      targetOpeningStatus.preset,
+      currentEngineLines[0] || null,
+      scoreToleranceCp,
+      language
+    );
+  }, [currentChess, currentEngineLines, language, scoreToleranceCp, targetOpeningStatus]);
+
+  // Pick the dynamic Stockfish line that best advances the active gambit's objectives within tolerance
+  const objectiveEnginePick = useMemo(() => {
+    if (!targetOpeningStatus || !isPresetGambit(targetOpeningStatus.preset)) return null;
+    return pickObjectiveAlignedEngineLine(
+      currentFen,
+      currentEngineLines,
+      targetOpeningStatus.preset,
+      scoreToleranceCp
+    );
+  }, [currentEngineLines, currentFen, scoreToleranceCp, targetOpeningStatus]);
+
+  // Live Trap Vision & Engine GPS Analysis when a Trap is active
+  const trapAnalysis = useMemo(() => {
+    if (!targetOpeningStatus || !targetOpeningStatus.preset.isTrap) return null;
+    return analyzeActiveTrap({
+      preset: targetOpeningStatus.preset,
+      fen: currentFen,
+      currentPly: currentNode.ply,
+      targetStatus: targetOpeningStatus.status,
+      stepIndex: targetOpeningStatus.stepIndex,
+      nextMove: targetOpeningStatus.nextMove,
+      engineLines: currentEngineLines,
+      bookMoveEvals,
+      toleranceCp: scoreToleranceCp,
+      allowInaccuracy: allowTrapInaccuracy,
+      lang: language,
+    });
+  }, [
+    allowTrapInaccuracy,
+    bookMoveEvals,
+    currentEngineLines,
+    currentFen,
+    currentNode.ply,
+    language,
+    scoreToleranceCp,
+    targetOpeningStatus,
+  ]);
+
+  const handleToggleBookmark = useCallback((openingId: string) => {
+    setBookmarkedIds((prev) =>
+      prev.includes(openingId) ? prev.filter((id) => id !== openingId) : [openingId, ...prev]
+    );
+  }, []);
+
+  const handleSelectTargetOpening = useCallback(
+    (preset: OpeningPreset | null) => {
+      if (!preset) {
+        setTargetOpeningId(null);
+        return;
+      }
+      setTargetOpeningId(preset.id);
+      setBookmarkedIds((prev) => (prev.includes(preset.id) ? prev : [preset.id, ...prev]));
+      if (preset.isTrap) {
+        setShowTrapGps(true);
+        if (currentNodeId === 'root') {
+          setOrientation(preset.side === 'black' ? 'black' : 'white');
+        }
+      }
+    },
+    [currentNodeId]
+  );
+
+  // Close top-right 3-dot settings menu on outside click or Escape
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (settingsMenuRef.current && !settingsMenuRef.current.contains(e.target as Node)) {
+        setSettingsOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSettingsOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [settingsOpen]);
+
+  // Reset temporary hover previews, GPS route & clicked arrow goal when board position changes (keep pinnedStrategy permanently!)
+  useEffect(() => {
+    setHoveredStrategy(null);
+    setHoveredBookMove(null);
+    setHoveredEngineLine(null);
+    setActiveGpsMultipv(null);
+    setSelectedArrowGoal(null);
+  }, [currentNodeId]);
+
+  useEffect(() => {
+    if (!engineEnabled || !showEngineArrows) {
+      setActiveGpsMultipv(null);
+    }
+  }, [engineEnabled, showEngineArrows]);
+
+  // Immediately turn off Vision once an active gambit, trap, or opening finishes (or game ends)
+  useEffect(() => {
+    const openingOrGambitFinished = targetOpeningStatus?.status === 'complete';
+    const gameFinished = currentChess.isGameOver();
+    if (openingOrGambitFinished || ((targetOpeningId || pinnedStrategy) && gameFinished)) {
+      if (targetOpeningId) setTargetOpeningId(null);
+      if (pinnedStrategy) setPinnedStrategy(null);
+    }
+  }, [currentChess, pinnedStrategy, targetOpeningId, targetOpeningStatus?.status]);
+
+  const handleToggleGpsLine = useCallback(
+    (multipv: number) => {
+      setActiveGpsMultipv((prev) => {
+        if (prev === multipv) {
+          setSelectedArrowGoal(null);
+          return null;
+        }
+        const matched = engineState.lines.find((l) => l.multipv === multipv);
+        if (matched && engineState.evaluatedFen === currentFen) {
+          setSelectedArrowGoal({
+            title: `${t.toggleEngine} #${multipv}`,
+            text: describeEngineLineGoal(currentFen, matched, language),
+            color: '#2ea8f0',
+          });
+        }
+        return multipv;
+      });
+    },
+    [currentFen, engineState.evaluatedFen, engineState.lines, language, t.toggleEngine]
+  );
+
+  const handleArrowClick = useCallback(
+    (arrow: BoardArrow) => {
+      if (arrow.gpsMultipv !== undefined) {
+        const nextActive = activeGpsMultipv === arrow.gpsMultipv ? null : arrow.gpsMultipv;
+        setActiveGpsMultipv(nextActive);
+        if (nextActive !== null && arrow.goalText) {
+          setSelectedArrowGoal({
+            title: arrow.goalTitle || `${t.toggleEngine} #${nextActive}`,
+            text: arrow.goalText,
+            color: arrow.color,
+          });
+        } else {
+          setSelectedArrowGoal(null);
+        }
+        return;
+      }
+      if (arrow.goalText) {
+        const title = arrow.goalTitle || t.strategicGoal;
+        setSelectedArrowGoal((prev) =>
+          prev && prev.title === title && prev.text === arrow.goalText
+            ? null
+            : { title, text: arrow.goalText!, color: arrow.color }
+        );
+      }
+    },
+    [activeGpsMultipv, t.strategicGoal, t.toggleEngine]
+  );
+
+  // Replay real Stockfish PV moves for the selected arrow so it displays a dashed GPS route
+  const gpsRouteInfo = useMemo(() => {
+    if (
+      activeGpsMultipv === null ||
+      !engineEnabled ||
+      !showEngineArrows ||
+      engineState.evaluatedFen !== currentFen
+    ) {
+      return null;
+    }
+    const line = engineState.lines.find((l) => l.multipv === activeGpsMultipv);
+    if (!line || line.pvUci.length === 0) return null;
+
+    const replay = new Chess(currentFen);
+    const steps: Array<{
+      step: number;
+      from: string;
+      to: string;
+      san: string;
+      isMoverSide: boolean;
+    }> = [];
+
+    const maxSteps = Math.min(line.pvUci.length, 14);
+    for (let i = 0; i < maxSteps; i++) {
+      const uci = line.pvUci[i];
+      if (!uci || uci.length < 4) break;
+      try {
+        const mv = replay.move({
+          from: uci.slice(0, 2),
+          to: uci.slice(2, 4),
+          promotion: uci.length === 5 ? (uci[4] as 'q' | 'r' | 'b' | 'n') : undefined,
+        });
+        if (!mv) break;
+        steps.push({
+          step: i + 1,
+          from: mv.from,
+          to: mv.to,
+          san: mv.san,
+          isMoverSide: i % 2 === 0,
+        });
+      } catch {
+        break;
+      }
+    }
+    if (steps.length === 0) return null;
+    return {
+      multipv: activeGpsMultipv,
+      steps,
+    };
+  }, [activeGpsMultipv, currentFen, engineEnabled, engineState.evaluatedFen, engineState.lines, showEngineArrows]);
+
+  // Cache real Stockfish evaluation & best move directly onto the matching node
+  useEffect(() => {
+    if (!engineEnabled) return;
+    if (engineState.evaluatedFen !== currentFen) return;
+    const lead = engineState.lines[0];
+    const isCheckmateLine = Boolean(lead && (lead.pvSan[0] === 'Skakmat' || lead.pvSan[0] === 'Checkmate'));
+    if (!lead || (lead.depth < 6 && !isCheckmateLine)) return;
+
+    const evalCp = lead.scoreType === 'cp' ? lead.scoreValue : null;
+    const evalMate = lead.scoreType === 'mate' ? lead.scoreValue : null;
+    const bestMoveUci = lead.pvUci[0] || engineState.bestMoveUci || null;
+    const depth = lead.depth;
+
+    setNodes((prev) => {
+      const target = prev[currentNodeId];
+      if (!target || target.fen !== currentFen) return prev;
+      if (
+        target.evalDepth !== undefined &&
+        target.evalDepth > depth &&
+        !isCheckmateLine
+      ) {
+        return prev;
+      }
+      if (
+        target.evalCp === evalCp &&
+        target.evalMate === evalMate &&
+        target.bestMoveUci === bestMoveUci &&
+        target.evalDepth === depth
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        [currentNodeId]: {
+          ...target,
+          evalCp,
+          evalMate,
+          evalDepth: depth,
+          bestMoveUci,
+        },
+      };
+    });
+  }, [
+    currentFen,
+    currentNodeId,
+    engineEnabled,
+    engineState.bestMoveUci,
+    engineState.evaluatedFen,
+    engineState.lines,
+  ]);
+
+  // Advance one-click Game Review ("Tinjau") smoothly once Stockfish reaches depth >= 9
+  useEffect(() => {
+    if (!reviewQueue) return;
+    if (reviewIndex >= reviewQueue.length) {
+      setReviewQueue(null);
+      setCurrentNodeId(reviewReturnNodeId);
+      return;
+    }
+
+    const targetId = reviewQueue[reviewIndex];
+    const targetNode = nodes[targetId];
+    if (!targetNode) {
+      setReviewIndex((i) => i + 1);
+      return;
+    }
+
+    if (currentNodeId !== targetId) {
+      setCurrentNodeId(targetId);
+      return;
+    }
+
+    const lead = engineState.lines[0];
+    const isThisFen = engineState.evaluatedFen === targetNode.fen;
+    const isCheckmateLine = Boolean(lead && (lead.pvSan[0] === 'Skakmat' || lead.pvSan[0] === 'Checkmate'));
+    const doneAnalyzing =
+      (isThisFen && lead && (lead.depth >= 9 || isCheckmateLine)) ||
+      (isThisFen && !engineState.analyzing && engineState.depth > 0);
+
+    if (doneAnalyzing || (targetNode.evalDepth !== undefined && targetNode.evalDepth >= 9)) {
+      const timer = window.setTimeout(() => {
+        setReviewIndex((i) => i + 1);
+      }, 45);
+      return () => window.clearTimeout(timer);
+    }
+  }, [
+    currentNodeId,
+    engineState.analyzing,
+    engineState.depth,
+    engineState.evaluatedFen,
+    engineState.lines,
+    nodes,
+    reviewIndex,
+    reviewQueue,
+    reviewReturnNodeId,
+  ]);
+
+  // Compute live move classifications (Brilian, Buku, Terbaik, Sangat Baik, Baik, Kurang Akurat, Kesalahan, Blunder)
+  const classifiedNodes = useMemo(() => {
+    const out: Record<string, MoveNode> = {};
+    for (const key of Object.keys(nodes)) {
+      const node = nodes[key];
+      if (!node.parentId || !node.uci) {
+        out[key] = node;
+        continue;
+      }
+      const parent = nodes[node.parentId];
+      const bookFlag =
+        node.isBookMove ??
+        Boolean(parent && lookupOpeningBook(parent.fen).candidates.some((c) => c.uci === node.uci));
+      const res = classifyMoveNode(parent, node, bookFlag);
+      out[key] = res
+        ? {
+            ...node,
+            isBookMove: bookFlag,
+            classification: res.classification,
+            missedBestSan: res.missedBestSan,
+          }
+        : { ...node, isBookMove: bookFlag };
+    }
+    return out;
+  }, [nodes]);
+
+  const mainlineStats = useMemo(
+    () =>
+      computeMainlineStats(nodes, 'root', (parent, move) =>
+        lookupOpeningBook(parent.fen).candidates.some((c) => c.uci === move.uci)
+      ),
+    [nodes]
+  );
+
+  const currentMoveSummary = useMemo<ActiveMoveSummary | null>(() => {
+    if (!currentNode.parentId || !currentNode.san) return null;
+    const parent = nodes[currentNode.parentId];
+    const bookFlag =
+      currentNode.isBookMove ??
+      Boolean(parent && lookupOpeningBook(parent.fen).candidates.some((c) => c.uci === currentNode.uci));
+    const res = classifyMoveNode(parent, currentNode, bookFlag);
+    if (!res) return null;
+    return {
+      san: currentNode.san,
+      classification: res.classification,
+      evalText: res.evalText,
+      missedBestSan: res.missedBestSan,
+      winLoss: res.winLoss,
+    };
+  }, [currentNode, nodes]);
+
+  const lastMove = useMemo(() => {
+    if (!currentNode.uci || currentNode.uci.length < 4) return null;
+    return {
+      from: currentNode.uci.slice(0, 2),
+      to: currentNode.uci.slice(2, 4),
+    };
+  }, [currentNode]);
+
+  const lastMoveBadge = useMemo(() => {
+    if (!lastMove || !currentMoveSummary) return null;
+    const meta = CLASSIFICATION_META[currentMoveSummary.classification];
+    const classLabel = CLASSIFICATION_LABELS[language][currentMoveSummary.classification];
+    return {
+      square: lastMove.to,
+      symbol: meta.shortLabel,
+      bgColor: meta.bgColor,
+      textColor: meta.textColor,
+      label: `${currentMoveSummary.san} — ${classLabel}${
+        currentMoveSummary.evalText ? ` (${currentMoveSummary.evalText})` : ''
+      }${currentMoveSummary.missedBestSan ? ` · ${t.betterMovePrefix}: ${currentMoveSummary.missedBestSan}` : ''}`,
+    };
+  }, [currentMoveSummary, language, lastMove, t.betterMovePrefix]);
+
+  // Game status text
+  const gameStatus = useMemo(() => {
+    if (currentChess.isCheckmate()) {
+      const winner = currentChess.turn() === 'w' ? t.black : t.white;
+      return { text: `${t.checkmate} — ${winner} ${t.wins}`, over: true };
+    }
+    if (currentChess.isStalemate()) return { text: t.stalemate, over: true };
+    if (currentChess.isThreefoldRepetition()) return { text: t.threefold, over: true };
+    if (currentChess.isInsufficientMaterial()) return { text: t.insufficient, over: true };
+    if (currentChess.isDraw()) return { text: t.draw, over: true };
+    if (currentChess.inCheck()) {
+      return {
+        text: `${t.check} ${t.turn}: ${currentChess.turn() === 'w' ? t.white : t.black}`,
+        over: false,
+      };
+    }
+    return {
+      text: `${t.turn}: ${currentChess.turn() === 'w' ? t.white : t.black}`,
+      over: false,
+    };
+  }, [currentChess, t]);
+
+  // Build current PGN string for export
+  const currentPgn = useMemo(() => {
+    const chess = new Chess(nodes.root.fen);
+    const seq: MoveNode[] = [];
+    let cursor = nodes.root;
+    while (cursor && cursor.childrenIds.length > 0) {
+      const next = nodes[cursor.childrenIds[0]];
+      if (!next) break;
+      seq.push(next);
+      cursor = next;
+    }
+    for (const n of seq) {
+      if (n.san) {
+        try {
+          chess.move(n.san);
+        } catch {
+          break;
+        }
+      }
+    }
+    return chess.pgn();
+  }, [nodes]);
+
+  const playSoundForMove = useCallback(
+    (chessAfter: Chess, flags: string, hasPromotion: boolean) => {
+      if (chessAfter.isCheckmate() || chessAfter.isDraw()) {
+        playChessSound('end', soundEnabled);
+      } else if (chessAfter.inCheck()) {
+        playChessSound('check', soundEnabled);
+      } else if (hasPromotion) {
+        playChessSound('promote', soundEnabled);
+      } else if (flags.includes('k') || flags.includes('q')) {
+        playChessSound('castle', soundEnabled);
+      } else if (flags.includes('c') || flags.includes('e')) {
+        playChessSound('capture', soundEnabled);
+      } else {
+        playChessSound('move', soundEnabled);
+      }
+    },
+    [soundEnabled]
+  );
+
+  // Execute a legal move and insert into the branching move tree
+  const handleMove = useCallback(
+    (from: string, to: string, promotion?: 'q' | 'r' | 'b' | 'n'): boolean => {
+      const chess = new Chess(currentNode.fen);
+      let result;
+      try {
+        result = chess.move({ from, to, promotion });
+      } catch {
+        return false;
+      }
+      if (!result) return false;
+
+      const uci = result.from + result.to + (result.promotion || '');
+
+      // Check if this move already exists as a child variation
+      const existingChildId = currentNode.childrenIds.find((cid) => nodes[cid]?.uci === uci);
+      if (existingChildId) {
+        setCurrentNodeId(existingChildId);
+        playSoundForMove(chess, result.flags, Boolean(result.promotion));
+        return true;
+      }
+
+      const newId = `m${nextIdCounter}`;
+      setNextIdCounter((c) => c + 1);
+
+      const parentBook = lookupOpeningBook(currentNode.fen);
+      const isBookMove = parentBook.candidates.some((c) => c.uci === uci);
+
+      const newNode: MoveNode = {
+        id: newId,
+        fen: chess.fen(),
+        san: result.san,
+        uci,
+        ply: currentNode.ply + 1,
+        parentId: currentNode.id,
+        childrenIds: [],
+        isBookMove,
+      };
+
+      setNodes((prev) => ({
+        ...prev,
+        [currentNode.id]: {
+          ...prev[currentNode.id],
+          childrenIds: [...prev[currentNode.id].childrenIds, newId],
+        },
+        [newId]: newNode,
+      }));
+      setCurrentNodeId(newId);
+      setUserArrows([]);
+      setHighlights([]);
+      playSoundForMove(chess, result.flags, Boolean(result.promotion));
+      return true;
+    },
+    [currentNode, nextIdCounter, nodes, playSoundForMove]
+  );
+
+  const handlePlayUci = useCallback(
+    (uci: string) => {
+      if (uci.length < 4) return;
+      const promo = uci.length === 5 ? (uci[4] as 'q' | 'r' | 'b' | 'n') : undefined;
+      handleMove(uci.slice(0, 2), uci.slice(2, 4), promo);
+    },
+    [handleMove]
+  );
+
+  const handleLoadOpening = useCallback(
+    (preset: OpeningPreset) => {
+      const chess = new Chess();
+      const newNodes: Record<string, MoveNode> = {
+        root: createRootNode(),
+      };
+      let parentId = 'root';
+      let idCounter = 1;
+
+      for (const san of preset.moves) {
+        const parentFen = chess.fen();
+        let m;
+        try {
+          m = chess.move(san);
+        } catch {
+          break;
+        }
+        if (!m) break;
+        const uci = m.from + m.to + (m.promotion || '');
+        const isBookMove = lookupOpeningBook(parentFen).candidates.some((c) => c.uci === uci);
+        const nid = `m${idCounter++}`;
+        newNodes[parentId] = {
+          ...newNodes[parentId],
+          childrenIds: [...newNodes[parentId].childrenIds, nid],
+        };
+        newNodes[nid] = {
+          id: nid,
+          fen: chess.fen(),
+          san: m.san,
+          uci,
+          ply: newNodes[parentId].ply + 1,
+          parentId,
+          childrenIds: [],
+          isBookMove,
+        };
+        parentId = nid;
+      }
+
+      setNodes(newNodes);
+      setNextIdCounter(idCounter);
+      setCurrentNodeId(parentId);
+      setUserArrows([]);
+      setHighlights([]);
+      setOrientation(preset.side === 'black' ? 'black' : 'white');
+      setTargetOpeningId(null);
+      setPinnedStrategy(null);
+      if (preset.isTrap) {
+        setLeftMode('repertoire');
+      } else {
+        setLeftMode('explorer');
+      }
+      playChessSound('move', soundEnabled);
+    },
+    [soundEnabled]
+  );
+
+  const handleResetBoard = useCallback(() => {
+    setReviewQueue(null);
+    setNodes({ root: createRootNode() });
+    setCurrentNodeId('root');
+    setNextIdCounter(1);
+    setUserArrows([]);
+    setHighlights([]);
+    setPinnedStrategy(null);
+    setHoveredStrategy(null);
+    setActiveGpsMultipv(null);
+    setSelectedArrowGoal(null);
+  }, []);
+
+  const handleStartReview = useCallback(() => {
+    if (reviewQueue) {
+      setReviewQueue(null);
+      return;
+    }
+    const queue: string[] = [];
+    let cursor: MoveNode | undefined = nodes.root;
+    while (cursor) {
+      queue.push(cursor.id);
+      if (cursor.childrenIds.length === 0) break;
+      cursor = nodes[cursor.childrenIds[0]];
+    }
+    if (queue.length <= 1) return;
+    setEngineEnabled(true);
+    setReviewReturnNodeId(currentNodeId);
+    setReviewIndex(0);
+    setReviewQueue(queue);
+  }, [currentNodeId, nodes, reviewQueue]);
+
+  const handleImportFen = useCallback(
+    (fen: string): string | null => {
+      try {
+        const chess = new Chess(fen);
+        setNodes({ root: createRootNode(chess.fen()) });
+        setCurrentNodeId('root');
+        setNextIdCounter(1);
+        setUserArrows([]);
+        setHighlights([]);
+        return null;
+      } catch {
+        return t.invalidFen;
+      }
+    },
+    [t.invalidFen]
+  );
+
+  const handleImportPgn = useCallback(
+    (pgn: string): string | null => {
+      try {
+        const chess = new Chess();
+        chess.loadPgn(pgn);
+        const history = chess.history({ verbose: true });
+        if (history.length === 0) return t.emptyPgn;
+
+        const replay = new Chess();
+        const newNodes: Record<string, MoveNode> = { root: createRootNode() };
+        let parentId = 'root';
+        let idCounter = 1;
+
+        for (const h of history) {
+          const parentFen = replay.fen();
+          const m = replay.move(h.san);
+          if (!m) break;
+          const uci = m.from + m.to + (m.promotion || '');
+          const isBookMove = lookupOpeningBook(parentFen).candidates.some((c) => c.uci === uci);
+          const nid = `m${idCounter++}`;
+          newNodes[parentId] = {
+            ...newNodes[parentId],
+            childrenIds: [...newNodes[parentId].childrenIds, nid],
+          };
+          newNodes[nid] = {
+            id: nid,
+            fen: replay.fen(),
+            san: m.san,
+            uci,
+            ply: newNodes[parentId].ply + 1,
+            parentId,
+            childrenIds: [],
+            isBookMove,
+          };
+          parentId = nid;
+        }
+
+        setNodes(newNodes);
+        setNextIdCounter(idCounter);
+        setCurrentNodeId(parentId);
+        setUserArrows([]);
+        setHighlights([]);
+        return null;
+      } catch {
+        return t.invalidPgn;
+      }
+    },
+    [t.emptyPgn, t.invalidPgn]
+  );
+
+  // Navigation handlers
+  const handlePrev = useCallback(() => {
+    if (currentNode.parentId) {
+      setCurrentNodeId(currentNode.parentId);
+      playChessSound('move', soundEnabled);
+    }
+  }, [currentNode.parentId, soundEnabled]);
+
+  const handleNext = useCallback(() => {
+    if (currentNode.childrenIds.length > 0) {
+      setCurrentNodeId(currentNode.childrenIds[0]);
+      playChessSound('move', soundEnabled);
+    }
+  }, [currentNode.childrenIds, soundEnabled]);
+
+  const handleFirst = useCallback(() => {
+    setCurrentNodeId('root');
+  }, []);
+
+  const handleLast = useCallback(() => {
+    let cursor = currentNode;
+    while (cursor.childrenIds.length > 0) {
+      const next = nodes[cursor.childrenIds[0]];
+      if (!next) break;
+      cursor = next;
+    }
+    setCurrentNodeId(cursor.id);
+  }, [currentNode, nodes]);
+
+  // Keyboard shortcuts matching Lichess
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        pgnModalOpen
+      ) {
+        return;
+      }
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handlePrev();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleNext();
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        handleFirst();
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        handleLast();
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        setOrientation((o) => (o === 'white' ? 'black' : 'white'));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleFirst, handleLast, handleNext, handlePrev, pgnModalOpen]);
+
+  // User right-click arrows & highlights
+  const handleAddUserArrow = useCallback((from: string, to: string, color: HighlightColor) => {
+    setUserArrows((prev) => {
+      const existsIdx = prev.findIndex((a) => a.from === from && a.to === to && a.color === color);
+      if (existsIdx >= 0) {
+        return prev.filter((_, i) => i !== existsIdx);
+      }
+      return [...prev, { from, to, color }];
+    });
+  }, []);
+
+  const handleToggleHighlight = useCallback((square: string, color: HighlightColor) => {
+    setHighlights((prev) => {
+      const existsIdx = prev.findIndex((h) => h.square === square && h.color === color);
+      if (existsIdx >= 0) return prev.filter((_, i) => i !== existsIdx);
+      return [...prev.filter((h) => h.square !== square), { square, color }];
+    });
+  }, []);
+
+  const handleClearAnnotations = useCallback(() => {
+    setUserArrows([]);
+    setHighlights([]);
+  }, []);
+
+  // Compose layered arrows cleanly:
+  // 1. Background strategy arrows -> Dashed GRAY (putus-putus abu-abu)
+  // 2. Opening book arrows -> GRAY (abu-abu)
+  // 3. Engine analysis arrows -> Chessis blue #1..#5
+  // 4. Permanent Vision arrows -> Gold/amber (#e0a838) for Target Opening & Pinned Strategy
+  // 5. Threat arrows -> Magenta (Chessis severity)
+  // 6. User right-click annotation arrows & hover previews
+  const composedArrows = useMemo<BoardArrow[]>(() => {
+    const list: BoardArrow[] = [];
+
+    // 1. Background strategy arrows (when global toggle is ON and no pinned/hovered strategy)
+    if (showStrategyArrows && !pinnedStrategy && !hoveredStrategy) {
+      for (const strat of strategyReport.suggestions.slice(0, 2)) {
+        for (const ar of strat.arrows) {
+          list.push({
+            from: ar.from,
+            to: ar.to,
+            color: '#a3a8b0',
+            opacity: 0.52,
+            width: 0.075,
+            dashed: true,
+            layer: 'strategy',
+            goalTitle: strat.title,
+            goalText: strat.description,
+          });
+        }
+      }
+    }
+
+    // 2. Opening Book Arrows (Abu-abu / Gray)
+    if (showBookArrows && bookInfo.candidates.length > 0) {
+      const maxWeight = Math.max(...bookInfo.candidates.map((c) => c.weight), 1);
+      for (const cand of bookInfo.candidates.slice(0, 6)) {
+        const isHovered = hoveredBookMove?.uci === cand.uci;
+        const ratio = cand.weight / maxWeight;
+        list.push({
+          from: cand.from,
+          to: cand.to,
+          color: isHovered ? '#c4c9d0' : '#85898f',
+          opacity: isHovered ? 0.95 : 0.42 + ratio * 0.36,
+          width: isHovered ? 0.13 : 0.065 + ratio * 0.045,
+          layer: isHovered ? 'preview' : 'book',
+          label: isHovered ? cand.san : undefined,
+          goalTitle: `${t.tabBook} · ${cand.san}`,
+          goalText:
+            cand.note ||
+            (language === 'en'
+              ? `Theory move for ${cand.openingName}.`
+              : `Langkah teori ${cand.openingName}.`),
+        });
+      }
+    } else if (hoveredBookMove) {
+      list.push({
+        from: hoveredBookMove.from,
+        to: hoveredBookMove.to,
+        color: '#c4c9d0',
+        opacity: 0.95,
+        width: 0.13,
+        layer: 'preview',
+        label: hoveredBookMove.san,
+        goalTitle: `${t.tabBook} · ${hoveredBookMove.san}`,
+        goalText:
+          hoveredBookMove.note ||
+          (language === 'en'
+            ? `Theory move for ${hoveredBookMove.openingName}.`
+            : `Langkah teori ${hoveredBookMove.openingName}.`),
+      });
+    }
+
+    // 3. Engine Analysis Arrows (slim shafts, bare rank number at tip, clickable for GPS PV route)
+    if (engineEnabled && showEngineArrows && engineState.lines.length > 0) {
+      const enginePalette = [
+        { color: '#1687c9', opacity: 0.86, width: 0.12 },
+        { color: '#3d98cc', opacity: 0.68, width: 0.1 },
+        { color: '#5fa1c4', opacity: 0.56, width: 0.085 },
+        { color: '#759eb5', opacity: 0.48, width: 0.075 },
+        { color: '#869fae', opacity: 0.42, width: 0.065 },
+      ];
+      // Push in reverse order so #1 renders cleanly ON TOP of lower-ranked arrows
+      const rankedLines = engineState.lines.slice(0, 5);
+      for (let i = rankedLines.length - 1; i >= 0; i--) {
+        const line = rankedLines[i];
+        const first = line.pvUci[0];
+        if (!first || first.length < 4) continue;
+        const rankNum = line.multipv || i + 1;
+        // Skip duplicate base arrow if it's the active GPS route (drawn with full dashed trail below)
+        if (gpsRouteInfo && gpsRouteInfo.multipv === rankNum) continue;
+        const style = enginePalette[i] || enginePalette[enginePalette.length - 1];
+        list.push({
+          from: first.slice(0, 2),
+          to: first.slice(2, 4),
+          color: style.color,
+          opacity: gpsRouteInfo ? 0.24 : style.opacity,
+          width: style.width,
+          layer: 'engine',
+          label: `#${rankNum}`,
+          gpsMultipv: rankNum,
+          goalTitle: `${t.toggleEngine} #${rankNum}`,
+          goalText: describeEngineLineGoal(currentFen, line, language),
+        });
+      }
+    }
+
+    // 3a. Active GPS Dashed Trail following full engine PV moves
+    if (gpsRouteInfo) {
+      const matchedLine = engineState.lines.find((l) => l.multipv === gpsRouteInfo.multipv);
+      const gpsGoalText = matchedLine
+        ? describeEngineLineGoal(currentFen, matchedLine, language)
+        : language === 'en'
+        ? `${gpsRouteInfo.steps.length}-move engine recommendation route.`
+        : `Rute ${gpsRouteInfo.steps.length} langkah rekomendasi mesin.`;
+      const total = gpsRouteInfo.steps.length;
+      for (let i = total - 1; i >= 1; i--) {
+        const s = gpsRouteInfo.steps[i];
+        const progress = total > 2 ? (i - 1) / (total - 2) : 0;
+        list.push({
+          from: s.from,
+          to: s.to,
+          color: s.isMoverSide ? '#2ea8f0' : '#e09648',
+          opacity: 0.9 - progress * 0.38,
+          width: 0.1 - progress * 0.032,
+          dashed: true,
+          layer: 'preview',
+          label: `${s.step}`,
+          goalTitle:
+            language === 'en'
+              ? `GPS #${gpsRouteInfo.multipv} · Move ${s.step} (${s.san})`
+              : `GPS #${gpsRouteInfo.multipv} · Langkah ${s.step} (${s.san})`,
+          goalText: gpsGoalText,
+        });
+      }
+      const first = gpsRouteInfo.steps[0];
+      list.push({
+        from: first.from,
+        to: first.to,
+        color: '#1e96e0',
+        opacity: 0.96,
+        width: 0.13,
+        layer: 'preview',
+        label: `#${gpsRouteInfo.multipv}`,
+        gpsMultipv: gpsRouteInfo.multipv,
+        goalTitle: `${t.toggleEngine} #${gpsRouteInfo.multipv}`,
+        goalText: gpsGoalText,
+      });
+    }
+
+    // Hovered engine PV preview (only when not hovering the already active GPS line)
+    if (
+      hoveredEngineLine &&
+      hoveredEngineLine.pvUci[0]?.length >= 4 &&
+      gpsRouteInfo?.multipv !== hoveredEngineLine.multipv
+    ) {
+      const first = hoveredEngineLine.pvUci[0];
+      list.push({
+        from: first.slice(0, 2),
+        to: first.slice(2, 4),
+        color: '#209ce6',
+        opacity: 0.96,
+        width: 0.135,
+        layer: 'preview',
+        label: `#${hoveredEngineLine.multipv} ${hoveredEngineLine.pvSan[0] || ''}`.trim(),
+      });
+    }
+
+    // 3b. Permanent Vision Arrows: Live Trap Vision + Trap GPS OR Bookmarked Target Opening
+    let nextVisionIdx = 1;
+    const visionActive =
+      Boolean(targetOpeningStatus) &&
+      targetOpeningStatus?.status !== 'complete' &&
+      !currentChess.isGameOver();
+
+    if (visionActive && targetOpeningStatus?.preset.isTrap && trapAnalysis) {
+      if (trapAnalysis.primaryMove) {
+        list.push({
+          from: trapAnalysis.primaryMove.from,
+          to: trapAnalysis.primaryMove.to,
+          color: trapAnalysis.primaryMove.color,
+          opacity: 0.95,
+          width: trapAnalysis.condition === 'sprung' ? 0.14 : 0.125,
+          dashed: trapAnalysis.primaryMove.dashed,
+          layer: 'vision',
+          label: `v${nextVisionIdx++}`,
+          goalTitle: `${targetOpeningStatus.preset.name.split('(')[0].trim()} · ${trapAnalysis.conditionLabel}`,
+          goalText: trapAnalysis.conditionSummary,
+        });
+      }
+
+      if (showTrapGps && !gpsRouteInfo && trapAnalysis.gpsSteps.length > 1) {
+        const steps = trapAnalysis.gpsSteps;
+        for (let i = steps.length - 1; i >= 1; i--) {
+          const s = steps[i];
+          const progress = steps.length > 2 ? (i - 1) / (steps.length - 2) : 0;
+          const stepColor =
+            trapAnalysis.gpsSource === 'engine-recovery'
+              ? s.isTrapSide
+                ? '#2ea8f0'
+                : '#e09648'
+              : trapAnalysis.gpsSource === 'engine-punish'
+              ? s.isTrapSide
+                ? '#f5b027'
+                : '#e08648'
+              : s.isTrapSide
+              ? '#e0a838'
+              : '#d98236';
+          nextVisionIdx = Math.max(nextVisionIdx, s.step + 1);
+          list.push({
+            from: s.from,
+            to: s.to,
+            color: stepColor,
+            opacity: 0.88 - progress * 0.34,
+            width: 0.098 - progress * 0.028,
+            dashed: true,
+            layer: 'vision',
+            label: `v${s.step}`,
+            goalTitle: `${t.trapEngineAnalysis} · ${s.step}.${s.san}`,
+            goalText: trapAnalysis.conditionSummary,
+          });
+        }
+      }
+    } else if (visionActive && targetOpeningStatus?.status === 'on-track' && targetOpeningStatus.nextMove) {
+      const targetPlan =
+        targetOpeningStatus.preset.side === 'black'
+          ? language === 'en' && targetOpeningStatus.preset.planBlackEn
+            ? targetOpeningStatus.preset.planBlackEn
+            : targetOpeningStatus.preset.planBlack
+          : language === 'en' && targetOpeningStatus.preset.planWhiteEn
+          ? targetOpeningStatus.preset.planWhiteEn
+          : targetOpeningStatus.preset.planWhite;
+      const exceedsTol = Boolean(hybridDecision?.exceedsTolerance);
+      const evalTag = hybridDecision?.targetMoveEval
+        ? ` · SF ${formatScoreForDisplay(hybridDecision.targetMoveEval.scoreType, hybridDecision.targetMoveEval.scoreValue)}`
+        : '';
+      const deltaTag =
+        hybridDecision?.deltaCpFromBest !== undefined
+          ? ` (${formatCpDelta(hybridDecision.deltaCpFromBest)} ${t.vsBestLabel})`
+          : '';
+      list.push({
+        from: targetOpeningStatus.nextMove.from,
+        to: targetOpeningStatus.nextMove.to,
+        color: exceedsTol ? '#e06e58' : '#e0a838',
+        opacity: 0.92,
+        width: 0.125,
+        dashed: exceedsTol,
+        layer: 'vision',
+        label: `v${nextVisionIdx++}`,
+        goalTitle: `Target · ${targetOpeningStatus.nextMove.san}${evalTag}`,
+        goalText: exceedsTol
+          ? `${t.hybridExceedsTolerance}${deltaTag}. ${targetPlan}`
+          : `${targetOpeningStatus.preset.name.split('—')[0].trim()}${deltaTag}: ${targetPlan}`,
+      });
+    } else if (
+      visionActive &&
+      targetOpeningStatus?.status === 'deviated' &&
+      objectiveEnginePick &&
+      objectiveEnginePick.line.pvUci[0]?.length >= 4
+    ) {
+      const uci = objectiveEnginePick.line.pvUci[0];
+      list.push({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        color: '#e0a838',
+        opacity: 0.85,
+        width: 0.1,
+        dashed: true,
+        layer: 'vision',
+        label: `v${nextVisionIdx++}`,
+        goalTitle: `${t.objectivePickPrefix} · ${objectiveEnginePick.line.pvSan[0]}`,
+        goalText: `${language === 'en' ? objectiveEnginePick.reasonEn : objectiveEnginePick.reasonId} — ${describeEngineLineGoal(currentFen, objectiveEnginePick.line, language)}`,
+      });
+    }
+
+    if (pinnedStrategy && !currentChess.isGameOver()) {
+      for (const ar of pinnedStrategy.arrows) {
+        list.push({
+          from: ar.from,
+          to: ar.to,
+          color: '#e0a838',
+          opacity: 0.92,
+          width: 0.11,
+          dashed: true,
+          layer: 'vision',
+          label: `v${nextVisionIdx++}`,
+          goalTitle: pinnedStrategy.title,
+          goalText: pinnedStrategy.description,
+        });
+      }
+    }
+
+    // Temporary hovered strategy preview
+    if (hoveredStrategy && hoveredStrategy.id !== pinnedStrategy?.id) {
+      for (const ar of hoveredStrategy.arrows) {
+        list.push({
+          from: ar.from,
+          to: ar.to,
+          color: '#f0c45c',
+          opacity: 0.85,
+          width: 0.105,
+          dashed: true,
+          layer: 'preview',
+          label: ar.label,
+        });
+      }
+    }
+
+    // 4. Magenta Threat Arrow(s) (Chessis-style severity classification)
+    if (showThreatArrows && engineEnabled && currentThreat) {
+      const threatWidth =
+        currentThreat.severity === 'mate'
+          ? 0.13
+          : currentThreat.severity === 'critical'
+          ? 0.115
+          : currentThreat.severity === 'tactical'
+          ? 0.1
+          : 0.08;
+      const threatOpacity = hoverThreat
+        ? 0.98
+        : currentThreat.severity === 'mate'
+        ? 0.9
+        : currentThreat.severity === 'critical'
+        ? 0.82
+        : currentThreat.severity === 'tactical'
+        ? 0.72
+        : 0.56;
+
+      list.push({
+        from: currentThreat.from,
+        to: currentThreat.to,
+        color: currentThreat.color,
+        opacity: threatOpacity,
+        width: hoverThreat ? Math.max(threatWidth, 0.13) : threatWidth,
+        layer: hoverThreat ? 'preview' : 'threat',
+        label: hoverThreat ? currentThreat.severityLabel : undefined,
+        goalTitle: currentThreat.severityLabel,
+        goalText: currentThreat.description,
+      });
+
+      if (currentThreat.extraArrows) {
+        for (const ex of currentThreat.extraArrows) {
+          list.push({
+            from: ex.from,
+            to: ex.to,
+            color: currentThreat.color,
+            opacity: threatOpacity,
+            width: threatWidth,
+            layer: 'threat',
+            goalTitle: currentThreat.severityLabel,
+            goalText: currentThreat.description,
+          });
+        }
+      }
+    }
+
+    // 5. User right-click annotation arrows
+    for (const ua of userArrows) {
+      list.push({
+        from: ua.from,
+        to: ua.to,
+        color: USER_ARROW_COLORS[ua.color],
+        opacity: 0.86,
+        width: 0.115,
+        layer: 'user',
+      });
+    }
+
+    return list;
+  }, [
+    bookInfo.candidates,
+    currentChess,
+    currentFen,
+    currentThreat,
+    engineEnabled,
+    engineState.lines,
+    gpsRouteInfo,
+    hoverThreat,
+    hoveredBookMove,
+    hoveredEngineLine,
+    hoveredStrategy,
+    hybridDecision,
+    language,
+    objectiveEnginePick,
+    pinnedStrategy,
+    showBookArrows,
+    showEngineArrows,
+    showStrategyArrows,
+    showThreatArrows,
+    showTrapGps,
+    strategyReport.suggestions,
+    t.hybridExceedsTolerance,
+    t.objectivePickPrefix,
+    t.tabBook,
+    t.toggleEngine,
+    t.trapEngineAnalysis,
+    t.vsBestLabel,
+    targetOpeningStatus,
+    trapAnalysis,
+    userArrows,
+  ]);
+
+  const combinedHighlights = useMemo<SquareHighlight[]>(() => {
+    const res = [...highlights];
+    if (gpsRouteInfo && gpsRouteInfo.steps.length > 0) {
+      const dest = gpsRouteInfo.steps[gpsRouteInfo.steps.length - 1].to;
+      if (!res.some((h) => h.square === dest)) {
+        res.push({ square: dest, color: 'blue' });
+      }
+    }
+    if (pinnedStrategy?.highlightSquares) {
+      for (const sq of pinnedStrategy.highlightSquares) {
+        if (!res.some((h) => h.square === sq)) {
+          res.push({ square: sq, color: 'amber' });
+        }
+      }
+    }
+    if (hoveredStrategy?.highlightSquares && hoveredStrategy.id !== pinnedStrategy?.id) {
+      for (const sq of hoveredStrategy.highlightSquares) {
+        if (!res.some((h) => h.square === sq)) {
+          res.push({ square: sq, color: 'blue' });
+        }
+      }
+    }
+    return res;
+  }, [gpsRouteInfo, highlights, hoveredStrategy, pinnedStrategy]);
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#161512] text-[#e5e2dc]">
+      {/* Top Bar Contract: strictly 1 row, 3 zones separated by gap-8 */}
+      <header className="h-14 border-b border-[#2e2c28] bg-[#1a1916] px-4 lg:px-6 flex items-center justify-between gap-8 sticky top-0 z-40">
+        {/* Zone 1: Single wordmark */}
+        <button
+          type="button"
+          onClick={() => setLeftMode('repertoire')}
+          className="text-lg font-bold tracking-tight text-[#f4f1ea] whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          CaturLab
+        </button>
+
+        {/* Zone 2: 4 concise single-line nav links */}
+        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#b5b0a8]">
+          <button
+            type="button"
+            onClick={() => setLeftMode('repertoire')}
+            className={`hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              leftMode === 'repertoire' ? 'text-white underline underline-offset-8 decoration-[#e0a838]' : ''
+            }`}
+          >
+            {t.navOpenings}
+          </button>
+          <button
+            type="button"
+            onClick={() => setLeftMode('explorer')}
+            className={`hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              leftMode === 'explorer' ? 'text-white underline underline-offset-8 decoration-[#9aa0a6]' : ''
+            }`}
+          >
+            {t.navAnalysis}
+          </button>
+          <button
+            type="button"
+            onClick={() => setLeftMode('strategy')}
+            className={`hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              leftMode === 'strategy' ? 'text-white underline underline-offset-8 decoration-[#9aa0a6]' : ''
+            }`}
+          >
+            {t.navStrategy}
+          </button>
+          <button
+            type="button"
+            onClick={() => setPgnModalOpen(true)}
+            className="hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {t.navImportPgn}
+          </button>
+        </nav>
+
+        {/* Zone 3: 1 primary action + 3-dot settings menu */}
+        <div className="flex items-center gap-2 shrink-0 relative" ref={settingsMenuRef}>
+          <button
+            type="button"
+            onClick={handleResetBoard}
+            className="px-4 py-1.5 text-xs font-medium text-[#161512] bg-[#e9e5dc] hover:bg-white rounded-[4px] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {t.btnStartPos}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsOpen((v) => !v)}
+            className={`p-1.5 rounded-[4px] border transition-colors cursor-pointer ${
+              settingsOpen
+                ? 'bg-[#32302b] border-[#6e6a62] text-white'
+                : 'bg-[#23211e] border-[#3a3733] text-[#c9c5be] hover:text-white hover:bg-[#2d2b27]'
+            }`}
+            aria-label={t.settingsAria}
+            aria-expanded={settingsOpen}
+            title={t.settingsTitle}
+          >
+            <MoreVertical className="w-4 h-4" />
+          </button>
+
+          {settingsOpen && (
+            <div className="absolute right-0 top-full mt-2 w-60 bg-[#21201d] border border-[#3a3733] rounded-[4px] shadow-[0_12px_32px_rgba(0,0,0,0.55)] p-3 z-50 space-y-3">
+              {/* Language selector */}
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#9b968e]">
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>{t.settingsLanguage}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {([
+                    { id: 'en', label: 'English' },
+                    { id: 'id', label: 'Indonesia' },
+                  ] as const).map((opt) => {
+                    const active = language === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setLanguage(opt.id)}
+                        className={`px-2 py-1.5 rounded-[3px] border text-[11px] transition-colors cursor-pointer text-center ${
+                          active
+                            ? 'bg-[#33312c] border-[#e0a838] text-white font-medium'
+                            : 'bg-[#1a1917] border-[#32302b] text-[#b8b3ab] hover:border-[#63605a] hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Board color theme picker */}
+              <div className="pt-2 border-t border-[#32302b] space-y-1.5">
+                <div className="text-[11px] font-medium text-[#9b968e]">{t.settingsBoardTheme}</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {Object.values(BOARD_THEMES).map((boardTheme) => {
+                    const active = theme === boardTheme.id;
+                    return (
+                      <button
+                        key={boardTheme.id}
+                        type="button"
+                        onClick={() => setTheme(boardTheme.id)}
+                        className={`flex items-center gap-2 px-2 py-1.5 rounded-[3px] border text-[11px] transition-colors cursor-pointer text-left ${
+                          active
+                            ? 'bg-[#33312c] border-[#e0a838] text-white font-medium'
+                            : 'bg-[#1a1917] border-[#32302b] text-[#b8b3ab] hover:border-[#63605a] hover:text-white'
+                        }`}
+                      >
+                        <span className="w-4 h-4 rounded-[2px] overflow-hidden grid grid-cols-2 grid-rows-2 shrink-0 border border-black/25">
+                          <span style={{ backgroundColor: boardTheme.light }} />
+                          <span style={{ backgroundColor: boardTheme.dark }} />
+                          <span style={{ backgroundColor: boardTheme.dark }} />
+                          <span style={{ backgroundColor: boardTheme.light }} />
+                        </span>
+                        <span className="truncate">{THEME_LABELS[language][boardTheme.id]}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Sound toggle */}
+              <div className="pt-2 border-t border-[#32302b]">
+                <button
+                  type="button"
+                  onClick={() => setSoundEnabled((s) => !s)}
+                  className="w-full flex items-center justify-between px-2 py-1.5 rounded-[3px] bg-[#1a1917] hover:bg-[#2d2b27] border border-[#32302b] text-xs text-[#dedad2] transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    {soundEnabled ? (
+                      <Volume2 className="w-3.5 h-3.5 text-[#7eb84c]" />
+                    ) : (
+                      <VolumeX className="w-3.5 h-3.5 text-[#87827b]" />
+                    )}
+                    <span>{t.settingsSound}</span>
+                  </span>
+                  <span className="text-[11px] font-mono text-[#9b968e]">
+                    {soundEnabled ? t.soundOn : t.soundOff}
+                  </span>
+                </button>
+              </div>
+
+              {/* PGN / FEN Modal trigger */}
+              <div className="pt-2 border-t border-[#32302b]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setPgnModalOpen(true);
+                  }}
+                  className="w-full flex items-center justify-center gap-2 px-2 py-1.5 rounded-[3px] bg-[#2c2a26] hover:bg-[#3a3732] border border-[#423f39] text-xs font-medium text-[#ece9e2] transition-colors cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>{t.settingsPgnFen}</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* Main 3-Column Lichess-style Analysis Workspace */}
+      <main className="flex-1 w-full max-w-[1460px] mx-auto px-3 sm:px-5 lg:px-6 py-4 lg:py-5">
+        <div className="grid grid-cols-1 lg:grid-cols-[276px_minmax(0,1fr)_344px] xl:grid-cols-[296px_minmax(0,1fr)_368px] gap-4 lg:gap-5 items-start">
+          {/* LEFT COLUMN: Opening Explorer & Dynamic Book Strategy */}
+          <aside className="order-2 lg:order-1 w-full">
+            <OpeningPanel
+              lang={language}
+              mode={leftMode}
+              onChangeMode={setLeftMode}
+              bookInfo={bookInfo}
+              strategy={strategyReport}
+              showBookArrows={showBookArrows}
+              bookmarkedIds={bookmarkedIds}
+              targetOpeningStatus={targetOpeningStatus}
+              scoreToleranceCp={scoreToleranceCp}
+              onChangeScoreTolerance={setScoreToleranceCp}
+              hybridDecision={hybridDecision}
+              gambitGoals={gambitGoals}
+              objectiveEnginePick={objectiveEnginePick}
+              bookMoveEvals={bookMoveEvals}
+              bestEngineLine={currentEngineLines[0] || null}
+              currentTurn={currentChess.turn()}
+              validatingBook={validatingBook}
+              pinnedStrategy={pinnedStrategy}
+              hoveredStrategyId={hoveredStrategy?.id || null}
+              onToggleBookmark={handleToggleBookmark}
+              onSelectTargetOpening={handleSelectTargetOpening}
+              onPinStrategy={setPinnedStrategy}
+              onHoverStrategy={setHoveredStrategy}
+              onHoverBookMove={setHoveredBookMove}
+              onPlayBookMove={(cand) => handlePlayUci(cand.uci)}
+              onPlayUci={handlePlayUci}
+              onLoadOpening={handleLoadOpening}
+              onResetBoard={handleResetBoard}
+              trapAnalysis={trapAnalysis}
+              showTrapGps={showTrapGps}
+              onToggleTrapGps={() => setShowTrapGps((v) => !v)}
+              allowTrapInaccuracy={allowTrapInaccuracy}
+              onToggleAllowTrapInaccuracy={() => setAllowTrapInaccuracy((v) => !v)}
+            />
+          </aside>
+
+          {/* CENTER FOCAL ANCHOR: Interactive Chessboard + Eval Bar */}
+          <section className="order-1 lg:order-2 flex flex-col items-center w-full">
+            <div className="w-full max-w-[660px]">
+              {/* Single-row horizontally scrollable move strip (appears right-to-left) */}
+              <div className="mb-2">
+                <MoveStrip
+                  lang={language}
+                  nodes={classifiedNodes}
+                  rootId="root"
+                  currentNodeId={currentNodeId}
+                  onSelectNode={(id) => {
+                    setReviewQueue(null);
+                    setCurrentNodeId(id);
+                    playChessSound('move', soundEnabled);
+                  }}
+                />
+                <AnalysisStatsBar
+                  lang={language}
+                  stats={mainlineStats}
+                  playerSide={orientation}
+                  reviewing={Boolean(reviewQueue)}
+                  reviewProgress={
+                    reviewQueue
+                      ? {
+                          done: Math.min(reviewIndex + 1, reviewQueue.length),
+                          total: reviewQueue.length,
+                        }
+                      : null
+                  }
+                  onStartReview={handleStartReview}
+                />
+              </div>
+
+              <ChessBoard
+                lang={language}
+                fen={currentFen}
+                orientation={orientation}
+                theme={theme}
+                lastMove={lastMove}
+                arrows={composedArrows}
+                highlights={combinedHighlights}
+                evalLine={stableEvalLine}
+                showEvalBar={true}
+                lastMoveBadge={lastMoveBadge}
+                onMove={handleMove}
+                onAddUserArrow={handleAddUserArrow}
+                onToggleHighlight={handleToggleHighlight}
+                onClearAnnotations={handleClearAnnotations}
+                onArrowClick={handleArrowClick}
+              />
+
+              {/* Navigation Toolbar moved directly below the chessboard */}
+              <div className="mt-2.5">
+                <BoardNavBar
+                  lang={language}
+                  onFlipBoard={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
+                  onResetBoard={handleResetBoard}
+                  onPrev={handlePrev}
+                  onNext={handleNext}
+                  onFirst={handleFirst}
+                  onLast={handleLast}
+                />
+              </div>
+
+              {/* Compact Board Footer: non-wrapping status row, static legend row & fixed-height Goal box */}
+              <div className="mt-2.5 flex flex-col gap-1.5 text-xs text-[#9c978f]">
+                {/* Row 1: Game status + optional GPS chip (fixed single-line height prevents wrap jump) */}
+                <div className="h-5 flex items-center justify-between gap-2 overflow-hidden">
+                  <span
+                    className={`truncate ${
+                      gameStatus.over ? 'text-[#f0c06c] font-semibold' : 'text-[#dcd8d0]'
+                    }`}
+                  >
+                    {gameStatus.text}
+                  </span>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {gpsRouteInfo && (
+                      <span className="inline-flex items-center gap-1.5 text-[#7fd0ff] font-medium whitespace-nowrap">
+                        <span className="w-3 border-t-2 border-dashed border-[#2ea8f0] inline-block" />
+                        <span className="tabular-nums">
+                          GPS #{gpsRouteInfo.multipv} · {gpsRouteInfo.steps.length} {t.movesUnit}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveGpsMultipv(null);
+                            setSelectedArrowGoal(null);
+                          }}
+                          className="text-[#9ccbe8] hover:text-white cursor-pointer"
+                          title={t.closeGps}
+                          aria-label={t.closeGps}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                    {targetOpeningStatus?.preset.isTrap &&
+                      trapAnalysis &&
+                      showTrapGps &&
+                      !gpsRouteInfo &&
+                      trapAnalysis.gpsSteps.length > 0 && (
+                        <span className="inline-flex items-center gap-1.5 text-[#ffd67a] font-medium whitespace-nowrap">
+                          <span className="w-3 border-t-2 border-dashed border-[#e0a838] inline-block" />
+                          <span className="tabular-nums">
+                            {t.trapGpsToggle} · {trapAnalysis.gpsSteps.length} {t.movesUnit}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowTrapGps(false)}
+                            className="text-[#d6b66f] hover:text-white cursor-pointer"
+                            title={t.closeGps}
+                            aria-label={t.closeGps}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      )}
+                  </div>
+                </div>
+
+                {/* Row 2: Static color legend */}
+                <div className="min-h-[18px] flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="w-3 h-1 rounded-full bg-[#8f949a] inline-block" />
+                    <span>{t.legendBook}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="w-3 h-1 rounded-full bg-[#1b78b8] inline-block" />
+                    <span>{t.legendEngine}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="w-3 h-1 rounded-full bg-[#e01b84] inline-block" />
+                    <span>{t.legendThreat}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="w-3 h-1 rounded-full bg-[#e0a838] inline-block" />
+                    <span>{t.legendVision}</span>
+                  </span>
+                </div>
+
+                {/* Fixed-height slot: Strategic goal text shown when clicking any arrow shaft */}
+                <div className="h-[40px] px-3 rounded-[4px] border border-[#32302b] bg-[#1e1d1a] flex items-center justify-between gap-2 overflow-hidden">
+                  {selectedArrowGoal ? (
+                    <>
+                      <div className="flex items-center gap-2 min-w-0 text-[11px] leading-snug">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: selectedArrowGoal.color }}
+                        />
+                        <div className="min-w-0 line-clamp-2">
+                          <span className="font-semibold text-[#f0ede7] mr-1.5">
+                            {selectedArrowGoal.title}:
+                          </span>
+                          <span className="text-[#cfcbc3]">{selectedArrowGoal.text}</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedArrowGoal(null);
+                          if (activeGpsMultipv !== null) setActiveGpsMultipv(null);
+                        }}
+                        className="p-0.5 text-[#8f8a82] hover:text-white cursor-pointer shrink-0"
+                        title={t.closeGoal}
+                        aria-label={t.closeGoal}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  ) : (
+                    <span className="text-[11px] text-[#78746d] truncate">
+                      {t.arrowGoalHint}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* RIGHT COLUMN: Stockfish Engine Panel & Branching Move List */}
+          <aside className="order-3 flex flex-col gap-3.5 w-full lg:h-[680px]">
+            <EnginePanel
+              lang={language}
+              engine={engineState}
+              multiPv={multiPv}
+              targetDepth={targetDepth}
+              engineStepPct={engineStepPct}
+              showEngineArrows={showEngineArrows}
+              showBookArrows={showBookArrows}
+              showStrategyArrows={showStrategyArrows}
+              showThreatArrows={showThreatArrows}
+              threat={currentThreat}
+              threatLoading={threatLoading}
+              onToggleEngine={() => setEngineEnabled((v) => !v)}
+              onChangeMultiPv={setMultiPv}
+              onChangeDepth={setTargetDepth}
+              onChangeEngineStepPct={setEngineStepPct}
+              onToggleEngineArrows={() => setShowEngineArrows((v) => !v)}
+              onToggleBookArrows={() => setShowBookArrows((v) => !v)}
+              onToggleStrategyArrows={() => setShowStrategyArrows((v) => !v)}
+              onToggleThreatArrows={() => setShowThreatArrows((v) => !v)}
+              onHoverThreat={setHoverThreat}
+              onPlayUci={handlePlayUci}
+              onHoverLine={setHoveredEngineLine}
+              onRestartEngine={restartEngine}
+              activeGpsMultipv={activeGpsMultipv}
+              onToggleGpsLine={handleToggleGpsLine}
+              objectiveLineMultipv={
+                objectiveEnginePick?.line.multipv ?? trapAnalysis?.goalAlignedMultipv ?? null
+              }
+              objectiveLineReason={
+                objectiveEnginePick
+                  ? language === 'en'
+                    ? objectiveEnginePick.reasonEn
+                    : objectiveEnginePick.reasonId
+                  : trapAnalysis?.goalAlignedMultipv
+                  ? language === 'en'
+                    ? trapAnalysis.goalAlignedReasonEn
+                    : trapAnalysis.goalAlignedReasonId
+                  : null
+              }
+            />
+
+            <MoveListPanel
+              lang={language}
+              nodes={classifiedNodes}
+              rootId="root"
+              currentNodeId={currentNodeId}
+              currentMoveSummary={currentMoveSummary}
+              reviewing={Boolean(reviewQueue)}
+              reviewProgress={reviewQueue ? { done: Math.min(reviewIndex + 1, reviewQueue.length), total: reviewQueue.length } : null}
+              onStartReview={handleStartReview}
+              onSelectNode={(id) => {
+                setReviewQueue(null);
+                setCurrentNodeId(id);
+                playChessSound('move', soundEnabled);
+              }}
+            />
+          </aside>
+        </div>
+      </main>
+
+      <PgnFenModal
+        lang={language}
+        isOpen={pgnModalOpen}
+        currentFen={currentFen}
+        currentPgn={currentPgn}
+        onClose={() => setPgnModalOpen(false)}
+        onImportFen={handleImportFen}
+        onImportPgn={handleImportPgn}
+      />
+    </div>
+  );
+}
+
+export default App;

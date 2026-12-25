@@ -1,0 +1,6 @@
+{
+  "name": "CaturLab — Analisis Catur & Stockfish",
+  "description": "Papan analisis catur bergaya Lichess dengan mesin Stockfish WASM, buku pembukaan lengkap dengan panah abu-abu, dan strategi buku dinamis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

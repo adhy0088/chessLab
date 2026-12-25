@@ -1,0 +1,746 @@
+import React, { useMemo, useRef, useState } from 'react';
+import { Chess, Square } from 'chess.js';
+import {
+  BOARD_THEMES,
+  BoardArrow,
+  BoardColorTheme,
+  EngineLine,
+  HighlightColor,
+  SquareHighlight,
+} from '../types/chess';
+import { ChessPiece } from './ChessPieces';
+import { TRANSLATIONS, type AppLanguage } from '../utils/i18n';
+
+interface ChessBoardProps {
+  fen: string;
+  orientation: 'white' | 'black';
+  theme: BoardColorTheme;
+  lastMove: { from: string; to: string } | null;
+  arrows: BoardArrow[];
+  highlights: SquareHighlight[];
+  evalLine: EngineLine | null;
+  showEvalBar: boolean;
+  lastMoveBadge?: {
+    square: string;
+    symbol: string;
+    bgColor: string;
+    textColor: string;
+    label: string;
+  } | null;
+  onMove: (from: string, to: string, promotion?: 'q' | 'r' | 'b' | 'n') => boolean;
+  onAddUserArrow: (from: string, to: string, color: HighlightColor) => void;
+  onToggleHighlight: (square: string, color: HighlightColor) => void;
+  onClearAnnotations: () => void;
+  onArrowClick?: (arrow: BoardArrow) => void;
+  lang?: AppLanguage;
+}
+
+const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
+
+const USER_ARROW_HEX: Record<HighlightColor, string> = {
+  green: '#15781b',
+  red: '#9c2525',
+  blue: '#1b6ea8',
+  amber: '#d98a12',
+};
+
+const HIGHLIGHT_RGBA: Record<HighlightColor, string> = {
+  green: 'rgba(21, 120, 27, 0.5)',
+  red: 'rgba(170, 38, 38, 0.52)',
+  blue: 'rgba(27, 110, 168, 0.5)',
+  amber: 'rgba(217, 138, 18, 0.5)',
+};
+
+function squareToCoord(square: string, orientation: 'white' | 'black'): { x: number; y: number } {
+  const f = FILES.indexOf(square[0]);
+  const r = RANKS.indexOf(square[1]);
+  const col = orientation === 'white' ? f : 7 - f;
+  const row = orientation === 'white' ? r : 7 - r;
+  return { x: col + 0.5, y: row + 0.5 };
+}
+
+function distanceToSegment(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function getHighlightColorFromEvent(e: React.MouseEvent | MouseEvent): HighlightColor {
+  if (e.shiftKey && e.altKey) return 'amber';
+  if (e.shiftKey) return 'red';
+  if (e.altKey || e.ctrlKey || e.metaKey) return 'blue';
+  return 'green';
+}
+
+/** Convert White-normalized score into White fill percentage (0..100) using Lichess tanh-like curve */
+function computeEvalBarPercent(line: EngineLine | null): { percent: number; label: string; whiteWinning: boolean } {
+  if (!line) return { percent: 50, label: '0.0', whiteWinning: true };
+  if (line.scoreType === 'mate') {
+    if (line.pvSan[0] === 'Skakmat' || line.pvSan[0] === 'Checkmate') {
+      return { percent: 50, label: '#', whiteWinning: true };
+    }
+    const isWhite = line.scoreValue > 0;
+    return {
+      percent: isWhite ? 98 : 2,
+      label: `M${Math.abs(line.scoreValue)}`,
+      whiteWinning: isWhite,
+    };
+  }
+  const cp = line.scoreValue;
+  const pawns = cp / 100;
+  // Smooth sigmoid curve closely matching Lichess eval bar feel
+  const winChance = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+  const clamped = Math.max(3, Math.min(97, winChance));
+  const absVal = Math.abs(pawns);
+  const formatted = absVal >= 10 ? absVal.toFixed(0) : absVal.toFixed(1);
+  return {
+    percent: clamped,
+    label: cp === 0 ? '0.0' : `${cp > 0 ? '+' : '-'}${formatted}`,
+    whiteWinning: cp >= 0,
+  };
+}
+
+export const ChessBoard: React.FC<ChessBoardProps> = ({
+  fen,
+  orientation,
+  theme,
+  lastMove,
+  arrows,
+  highlights,
+  evalLine,
+  showEvalBar,
+  lastMoveBadge,
+  onMove,
+  onAddUserArrow,
+  onToggleHighlight,
+  onClearAnnotations,
+  onArrowClick,
+  lang = 'en',
+}) => {
+  const t = TRANSLATIONS[lang];
+  const boardRef = useRef<HTMLDivElement>(null);
+  const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
+  const [draggingPiece, setDraggingPiece] = useState<{
+    from: string;
+    type: 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
+    color: 'w' | 'b';
+    clientX: number;
+    clientY: number;
+  } | null>(null);
+  const [rightDragStart, setRightDragStart] = useState<{
+    square: string;
+    color: HighlightColor;
+  } | null>(null);
+  const [rightDragCurrent, setRightDragCurrent] = useState<string | null>(null);
+  const [pendingPromotion, setPendingPromotion] = useState<{
+    from: string;
+    to: string;
+    color: 'w' | 'b';
+  } | null>(null);
+
+  const palette = BOARD_THEMES[theme];
+
+  const chess = useMemo(() => new Chess(fen), [fen]);
+  const boardMatrix = useMemo(() => chess.board(), [chess]);
+  const inCheck = chess.inCheck();
+
+  const kingInCheckSquare = useMemo(() => {
+    if (!inCheck) return null;
+    const turn = chess.turn();
+    for (let r = 0; r < 8; r++) {
+      for (let f = 0; f < 8; f++) {
+        const p = boardMatrix[r][f];
+        if (p && p.type === 'k' && p.color === turn) {
+          return FILES[f] + RANKS[r];
+        }
+      }
+    }
+    return null;
+  }, [inCheck, chess, boardMatrix]);
+
+  const legalTargets = useMemo(() => {
+    if (!selectedSquare) return new Map<string, boolean>();
+    const map = new Map<string, boolean>();
+    const moves = chess.moves({ square: selectedSquare as Square, verbose: true });
+    for (const m of moves) {
+      map.set(m.to, Boolean(m.captured));
+    }
+    return map;
+  }, [chess, selectedSquare]);
+
+  const getBoardCoordFromPoint = (clientX: number, clientY: number): { x: number; y: number } | null => {
+    if (!boardRef.current) return null;
+    const rect = boardRef.current.getBoundingClientRect();
+    const x = ((clientX - rect.left) / rect.width) * 8;
+    const y = ((clientY - rect.top) / rect.height) * 8;
+    if (x < 0 || y < 0 || x >= 8 || y >= 8) return null;
+    return { x, y };
+  };
+
+  const getSquareFromPoint = (clientX: number, clientY: number): string | null => {
+    const pt = getBoardCoordFromPoint(clientX, clientY);
+    if (!pt) return null;
+    const col = Math.floor(pt.x);
+    const row = Math.floor(pt.y);
+    const fileIdx = orientation === 'white' ? col : 7 - col;
+    const rankIdx = orientation === 'white' ? row : 7 - row;
+    return FILES[fileIdx] + RANKS[rankIdx];
+  };
+
+  // Layer ordering: strategy -> book (gray) -> engine (blue) -> vision (gold) -> threat (magenta) -> user -> preview
+  const sortedArrows = useMemo(() => {
+    const order: Record<BoardArrow['layer'], number> = {
+      strategy: 0,
+      book: 1,
+      engine: 2,
+      vision: 3,
+      threat: 4,
+      user: 5,
+      preview: 6,
+    };
+    return [...arrows].sort((a, b) => order[a.layer] - order[b.layer]);
+  }, [arrows]);
+
+  const findClickedArrow = (clientX: number, clientY: number): BoardArrow | null => {
+    if (!onArrowClick) return null;
+    const pt = getBoardCoordFromPoint(clientX, clientY);
+    if (!pt) return null;
+    for (let i = sortedArrows.length - 1; i >= 0; i--) {
+      const arrow = sortedArrows[i];
+      if (arrow.gpsMultipv === undefined && !arrow.goalText) continue;
+      const start = squareToCoord(arrow.from, orientation);
+      const end = squareToCoord(arrow.to, orientation);
+      const dx = end.x - start.x;
+      const dy = end.y - start.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 0.1) continue;
+      const ux = dx / len;
+      const uy = dy / len;
+      const sx = start.x + ux * 0.28;
+      const sy = start.y + uy * 0.28;
+      const ex = end.x - ux * 0.12;
+      const ey = end.y - uy * 0.12;
+      if (distanceToSegment(pt.x, pt.y, sx, sy, ex, ey) <= 0.16) {
+        return arrow;
+      }
+    }
+    return null;
+  };
+
+  const attemptMove = (from: string, to: string) => {
+    if (from === to) return false;
+    const moves = chess.moves({ square: from as Square, verbose: true });
+    const matching = moves.filter((m) => m.to === to);
+    if (matching.length === 0) return false;
+
+    const needsPromotion = matching.some((m) => Boolean(m.promotion));
+    if (needsPromotion) {
+      const piece = chess.get(from as Square);
+      setPendingPromotion({ from, to, color: piece?.color || 'w' });
+      setSelectedSquare(null);
+      return true;
+    }
+
+    const ok = onMove(from, to);
+    if (ok) {
+      setSelectedSquare(null);
+      onClearAnnotations();
+    }
+    return ok;
+  };
+
+  const handlePointerDown = (e: React.PointerEvent, squareName: string) => {
+    if (pendingPromotion) return;
+
+    // Right click: draw arrow or highlight square
+    if (e.button === 2) {
+      e.preventDefault();
+      const color = getHighlightColorFromEvent(e.nativeEvent);
+      setRightDragStart({ square: squareName, color });
+      setRightDragCurrent(squareName);
+      return;
+    }
+
+    if (e.button !== 0) return;
+
+    // 1. Legal move destination ALWAYS takes top priority over arrows
+    if (selectedSquare && legalTargets.has(squareName)) {
+      attemptMove(selectedSquare, squareName);
+      return;
+    }
+
+    const piece = chess.get(squareName as Square);
+    const isMovablePiece = Boolean(piece && piece.color === chess.turn());
+    const pt = getBoardCoordFromPoint(e.clientX, e.clientY);
+    const sqCenter = squareToCoord(squareName, orientation);
+    const distFromCenter = pt ? Math.hypot(pt.x - sqCenter.x, pt.y - sqCenter.y) : 0;
+
+    // 2. Clicking on a movable piece always selects/drags it immediately (never blocked by arrows)
+    if (isMovablePiece && piece && distFromCenter <= 0.42) {
+      setSelectedSquare(squareName);
+      setDraggingPiece({
+        from: squareName,
+        type: piece.type,
+        color: piece.color,
+        clientX: e.clientX,
+        clientY: e.clientY,
+      });
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      return;
+    }
+
+    // 3. Otherwise check if the user clicked an arrow shaft on an empty/non-movable area
+    const hitArrow = findClickedArrow(e.clientX, e.clientY);
+    if (hitArrow && onArrowClick) {
+      setSelectedSquare(null);
+      onArrowClick(hitArrow);
+      return;
+    }
+
+    // 4. Fallback for outer corner clicks on a movable piece
+    if (isMovablePiece && piece) {
+      setSelectedSquare(squareName);
+      setDraggingPiece({
+        from: squareName,
+        type: piece.type,
+        color: piece.color,
+        clientX: e.clientX,
+        clientY: e.clientY,
+      });
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } else {
+      setSelectedSquare(null);
+      onClearAnnotations();
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (draggingPiece) {
+      setDraggingPiece((prev) =>
+        prev ? { ...prev, clientX: e.clientX, clientY: e.clientY } : null
+      );
+    } else if (rightDragStart) {
+      const sq = getSquareFromPoint(e.clientX, e.clientY);
+      setRightDragCurrent(sq);
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent) => {
+    if (rightDragStart) {
+      const targetSq = getSquareFromPoint(e.clientX, e.clientY);
+      if (targetSq) {
+        if (targetSq === rightDragStart.square) {
+          onToggleHighlight(targetSq, rightDragStart.color);
+        } else {
+          onAddUserArrow(rightDragStart.square, targetSq, rightDragStart.color);
+        }
+      }
+      setRightDragStart(null);
+      setRightDragCurrent(null);
+      return;
+    }
+
+    if (draggingPiece) {
+      const targetSq = getSquareFromPoint(e.clientX, e.clientY);
+      const fromSq = draggingPiece.from;
+      setDraggingPiece(null);
+      if (targetSq && targetSq !== fromSq) {
+        attemptMove(fromSq, targetSq);
+      }
+    }
+  };
+
+  const orderedRanks = orientation === 'white' ? RANKS : [...RANKS].reverse();
+  const orderedFiles = orientation === 'white' ? FILES : [...FILES].reverse();
+
+  const evalData = useMemo(() => computeEvalBarPercent(evalLine), [evalLine]);
+  // Eval bar orientation: White at bottom when orientation === 'white'
+  const topIsBlack = orientation === 'white';
+  const whiteHeightPct = evalData.percent;
+
+  // Render SVG arrow helper with clean shortened shaft & crisp arrowhead
+  const renderArrow = (arrow: BoardArrow, key: string) => {
+    const start = squareToCoord(arrow.from, orientation);
+    const end = squareToCoord(arrow.to, orientation);
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 0.1) return null;
+
+    const ux = dx / len;
+    const uy = dy / len;
+
+    const strokeWidth = arrow.width ?? 0.105;
+    const headLength = Math.max(0.24, strokeWidth * 2.35);
+    const headWidth = Math.max(0.26, strokeWidth * 2.55);
+    const startOffset = 0.24;
+    const endOffset = 0.1;
+
+    const sx = start.x + ux * startOffset;
+    const sy = start.y + uy * startOffset;
+    const ex = end.x - ux * endOffset;
+    const ey = end.y - uy * endOffset;
+    const lineEndX = ex - ux * (headLength * 0.78);
+    const lineEndY = ey - uy * (headLength * 0.78);
+
+    const perpX = -uy;
+    const perpY = ux;
+
+    const p1x = ex;
+    const p1y = ey;
+    const p2x = lineEndX + perpX * (headWidth / 2);
+    const p2y = lineEndY + perpY * (headWidth / 2);
+    const p3x = lineEndX - perpX * (headWidth / 2);
+    const p3y = lineEndY - perpY * (headWidth / 2);
+
+    const opacity = arrow.opacity ?? 0.85;
+    const isTipLabel = Boolean(
+      arrow.label && (arrow.layer === 'vision' || /^(?:#?\d+|v\d+!?)$/i.test(arrow.label))
+    );
+    const badgeX = isTipLabel ? ex : sx + (lineEndX - sx) * 0.5;
+    const badgeY = isTipLabel ? ey : sy + (lineEndY - sy) * 0.5;
+    const labelWidth = arrow.label ? Math.max(0.56, arrow.label.length * 0.125 + 0.18) : 0.56;
+    const tipFillColor =
+      arrow.color === '#e09648' || arrow.color === '#d98236' || arrow.color === '#d98a36'
+        ? '#ffe0b8'
+        : arrow.layer === 'vision'
+        ? '#fff2bd'
+        : '#ffffff';
+
+    return (
+      <g key={key} style={{ pointerEvents: 'none' }}>
+        <g opacity={opacity} style={{ pointerEvents: 'none' }}>
+          <line
+            x1={sx}
+            y1={sy}
+            x2={lineEndX}
+            y2={lineEndY}
+            stroke={arrow.color}
+            strokeWidth={strokeWidth}
+            strokeLinecap={arrow.dashed ? 'butt' : 'round'}
+            strokeDasharray={arrow.dashed ? '0.2 0.12' : undefined}
+          />
+          <polygon points={`${p1x},${p1y} ${p2x},${p2y} ${p3x},${p3y}`} fill={arrow.color} />
+        </g>
+        {arrow.label && isTipLabel && (
+          <text
+            x={badgeX}
+            y={badgeY}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={arrow.label.startsWith('#') || arrow.layer === 'vision' ? 0.215 : 0.2}
+            fontWeight={800}
+            fontFamily="'JetBrains Mono', monospace"
+            fill={tipFillColor}
+            stroke="#141311"
+            strokeWidth={0.058}
+            strokeLinejoin="round"
+            style={{ paintOrder: 'stroke', pointerEvents: 'none' }}
+          >
+            {arrow.label}
+          </text>
+        )}
+        {arrow.label && !isTipLabel && (
+          <g transform={`translate(${badgeX}, ${badgeY})`} style={{ pointerEvents: 'none' }}>
+            <rect
+              x={-labelWidth / 2}
+              y={-0.145}
+              width={labelWidth}
+              height={0.29}
+              rx={0.07}
+              fill="#1a1917"
+              fillOpacity={0.92}
+              stroke={arrow.color}
+              strokeWidth={0.025}
+            />
+            <text
+              textAnchor="middle"
+              dominantBaseline="central"
+              fontSize={0.165}
+              fontWeight={600}
+              fontFamily="'JetBrains Mono', monospace"
+              fill="#f3f1ec"
+            >
+              {arrow.label}
+            </text>
+          </g>
+        )}
+      </g>
+    );
+  };
+
+  const promotionPieceOptions: Array<'q' | 'r' | 'b' | 'n'> = ['q', 'r', 'b', 'n'];
+
+  return (
+    <div className="flex items-stretch gap-2 sm:gap-2.5 w-full select-none">
+      {/* Lichess-style Vertical Evaluation Bar */}
+      {showEvalBar && (
+        <div
+          className="relative w-6 sm:w-7 shrink-0 rounded-[3px] overflow-hidden border border-[#3a3733] bg-[#2a2825] flex flex-col justify-between"
+          title={`${t.evalTitle}: ${evalData.label} (${t.white})`}
+          aria-label={`${t.evalTitle} ${evalData.label}`}
+        >
+          {/* White background portion anchored via transform */}
+          <div
+            className="absolute inset-0 bg-[#edeae2] eval-bar-fill origin-bottom"
+            style={{
+              transform: topIsBlack
+                ? `translateY(${100 - whiteHeightPct}%)`
+                : `translateY(-${100 - whiteHeightPct}%)`,
+            }}
+          />
+          {/* Subtle 50% midpoint notch */}
+          <div className="absolute left-0 right-0 top-1/2 h-px bg-[#b85240]/60 z-10 pointer-events-none" />
+
+          {/* Score text cleanly placed in winning or appropriate end */}
+          <span
+            className={`relative z-10 text-[10px] font-mono font-semibold tabular-nums text-center pt-1 leading-none ${
+              (topIsBlack && !evalData.whiteWinning) || (!topIsBlack && evalData.whiteWinning)
+                ? topIsBlack
+                  ? 'text-[#f2efe9]'
+                  : 'text-[#1e1d1a]'
+                : 'opacity-0'
+            }`}
+          >
+            {evalData.label}
+          </span>
+          <span
+            className={`relative z-10 text-[10px] font-mono font-semibold tabular-nums text-center pb-1 leading-none ${
+              (topIsBlack && evalData.whiteWinning) || (!topIsBlack && !evalData.whiteWinning)
+                ? topIsBlack
+                  ? 'text-[#1e1d1a]'
+                  : 'text-[#f2efe9]'
+                : 'opacity-0'
+            }`}
+          >
+            {evalData.label}
+          </span>
+        </div>
+      )}
+
+      {/* Main 8x8 Interactive Board */}
+      <div
+        ref={boardRef}
+        className="relative flex-1 aspect-square rounded-[3px] overflow-hidden shadow-[0_10px_28px_rgba(0,0,0,0.45)] border border-[#3a3733] touch-none"
+        onContextMenu={(e) => e.preventDefault()}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+      >
+        <div className="grid grid-cols-8 grid-rows-8 w-full h-full">
+          {orderedRanks.map((rank, rowIdx) =>
+            orderedFiles.map((file, colIdx) => {
+              const squareName = file + rank;
+              const boardR = RANKS.indexOf(rank);
+              const boardF = FILES.indexOf(file);
+              const isLight = (boardR + boardF) % 2 === 0;
+              const piece = boardMatrix[boardR][boardF];
+
+              const isLastMove =
+                lastMove && (lastMove.from === squareName || lastMove.to === squareName);
+              const isSelected = selectedSquare === squareName;
+              const isCaptureTarget = legalTargets.get(squareName) === true;
+              const isQuietTarget = legalTargets.get(squareName) === false;
+              const isCheckKing = kingInCheckSquare === squareName;
+              const squareHighlight = highlights.find((h) => h.square === squareName);
+
+              let bgColor = isLight ? palette.light : palette.dark;
+              if (isLastMove || isSelected) {
+                bgColor = isLight ? palette.highlightLight : palette.highlightDark;
+              }
+
+              const showRankCoord = colIdx === 0;
+              const showFileCoord = rowIdx === 7;
+              const coordColor = isLight ? palette.coordOnLight : palette.coordOnDark;
+              const isBeingDragged = draggingPiece?.from === squareName;
+
+              return (
+                <div
+                  key={squareName}
+                  data-square={squareName}
+                  title={
+                    lastMoveBadge && lastMoveBadge.square === squareName
+                      ? lastMoveBadge.label
+                      : undefined
+                  }
+                  onPointerDown={(e) => handlePointerDown(e, squareName)}
+                  className="relative flex items-center justify-center cursor-pointer min-w-0 min-h-0 overflow-hidden"
+                  style={{ backgroundColor: bgColor }}
+                >
+                  {/* User Right-Click Highlight */}
+                  {squareHighlight && (
+                    <div
+                      className="absolute inset-0 pointer-events-none"
+                      style={{
+                        borderRadius: '50%',
+                        boxShadow: `inset 0 0 0 4px ${HIGHLIGHT_RGBA[squareHighlight.color]}`,
+                      }}
+                    />
+                  )}
+
+                  {/* Check King Radial Warning Glow */}
+                  {isCheckKing && (
+                    <div
+                      className="absolute inset-0 pointer-events-none"
+                      style={{
+                        background:
+                          'radial-gradient(circle, rgba(255,0,0,0.88) 0%, rgba(231,0,0,0.75) 28%, rgba(169,0,0,0.22) 68%, rgba(158,0,0,0) 88%)',
+                      }}
+                    />
+                  )}
+
+                  {/* Rank coordinate (left edge) */}
+                  {showRankCoord && (
+                    <span
+                      className="absolute top-[2px] left-[3px] text-[10px] sm:text-[11px] font-semibold leading-none pointer-events-none"
+                      style={{ color: coordColor }}
+                    >
+                      {rank}
+                    </span>
+                  )}
+
+                  {/* File coordinate (bottom edge) */}
+                  {showFileCoord && (
+                    <span
+                      className="absolute bottom-[2px] right-[3px] text-[10px] sm:text-[11px] font-semibold leading-none pointer-events-none"
+                      style={{ color: coordColor }}
+                    >
+                      {file}
+                    </span>
+                  )}
+
+                  {/* Legal Move Indicator (Dot or Capture Ring) */}
+                  {isQuietTarget && (
+                    <div
+                      className="absolute w-[28%] h-[28%] rounded-full pointer-events-none z-10"
+                      style={{ backgroundColor: 'rgba(20, 85, 30, 0.42)' }}
+                    />
+                  )}
+                  {isCaptureTarget && (
+                    <div
+                      className="absolute inset-0 rounded-full pointer-events-none z-10"
+                      style={{
+                        border: '5px solid rgba(20, 85, 30, 0.38)',
+                      }}
+                    />
+                  )}
+
+                  {/* Piece */}
+                  {piece && (
+                    <ChessPiece
+                      type={piece.type}
+                      color={piece.color}
+                      className={`w-[88%] h-[88%] z-20 transition-opacity duration-75 ${
+                        isBeingDragged ? 'opacity-25' : 'opacity-100'
+                      }`}
+                    />
+                  )}
+
+                  {/* Move Classification Outline on Destination Square */}
+                  {lastMoveBadge && lastMoveBadge.square === squareName && (
+                    <div
+                      className="absolute inset-0 z-40 pointer-events-none"
+                      style={{
+                        boxShadow: `inset 0 0 0 3px ${lastMoveBadge.bgColor}`,
+                      }}
+                    />
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* SVG Arrow Overlay (Gray Book + Strategy + Lichess Engine + User Annotations) */}
+        <svg
+          viewBox="0 0 8 8"
+          className="absolute inset-0 w-full h-full pointer-events-none z-30"
+          aria-hidden="true"
+        >
+          {sortedArrows.map((arrow, idx) =>
+            renderArrow(arrow, `${arrow.layer}-${arrow.from}-${arrow.to}-${idx}`)
+          )}
+          {rightDragStart &&
+            rightDragCurrent &&
+            rightDragCurrent !== rightDragStart.square &&
+            renderArrow(
+              {
+                from: rightDragStart.square,
+                to: rightDragCurrent,
+                color: USER_ARROW_HEX[rightDragStart.color],
+                opacity: 0.72,
+                width: 0.11,
+                layer: 'user',
+              },
+              'right-drag-preview'
+            )}
+        </svg>
+
+        {/* Pawn Promotion Picker Overlay */}
+        {pendingPromotion && (
+          <div className="absolute inset-0 z-50 bg-black/45 flex items-center justify-center">
+            <div className="bg-[#262421] border border-[#4a4640] rounded-lg p-3 shadow-2xl">
+              <p className="text-xs font-medium text-[#c9c5be] text-center mb-2">
+                {t.choosePromotion}
+              </p>
+              <div className="flex items-center gap-1.5">
+                {promotionPieceOptions.map((pt) => (
+                  <button
+                    key={pt}
+                    type="button"
+                    onClick={() => {
+                      onMove(pendingPromotion.from, pendingPromotion.to, pt);
+                      setPendingPromotion(null);
+                      onClearAnnotations();
+                    }}
+                    className="w-14 h-14 flex items-center justify-center rounded-md bg-[#36332f] hover:bg-[#4b4741] border border-[#4f4b45] transition-colors cursor-pointer"
+                    aria-label={`${t.promoteTo} ${pt}`}
+                  >
+                    <ChessPiece type={pt} color={pendingPromotion.color} className="w-11 h-11" />
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingPromotion(null)}
+                className="w-full mt-2 py-1 text-xs text-[#a5a098] hover:text-white transition-colors cursor-pointer"
+              >
+                {t.cancel}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Floating dragged piece */}
+      {draggingPiece && (
+        <div
+          className="fixed z-[100] pointer-events-none piece-drag-shadow"
+          style={{
+            left: draggingPiece.clientX,
+            top: draggingPiece.clientY,
+            width: boardRef.current ? boardRef.current.getBoundingClientRect().width / 8 : 64,
+            height: boardRef.current ? boardRef.current.getBoundingClientRect().height / 8 : 64,
+            transform: 'translate(-50%, -50%)',
+          }}
+        >
+          <ChessPiece
+            type={draggingPiece.type}
+            color={draggingPiece.color}
+            className="w-full h-full"
+          />
+        </div>
+      )}
+    </div>
+  );
+};
