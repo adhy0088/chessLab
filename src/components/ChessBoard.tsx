@@ -225,6 +225,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   };
 
   // Layer ordering: strategy -> book (gray) -> engine (blue) -> vision (gold) -> threat (magenta) -> user -> preview
+  // Within the same layer, lower priority number (e.g. step #1) renders LAST so it stays on top of #2, #3...
   const sortedArrows = useMemo(() => {
     const order: Record<BoardArrow['layer'], number> = {
       strategy: 0,
@@ -235,7 +236,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       user: 5,
       preview: 6,
     };
-    return [...arrows].sort((a, b) => order[a.layer] - order[b.layer]);
+    return [...arrows].sort((a, b) => {
+      const layerDiff = order[a.layer] - order[b.layer];
+      if (layerDiff !== 0) return layerDiff;
+      const pa = a.priority ?? 999;
+      const pb = b.priority ?? 999;
+      return pb - pa;
+    });
   }, [arrows]);
 
   const findClickedArrow = (clientX: number, clientY: number): BoardArrow | null => {
@@ -487,6 +494,11 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     const p3y = lineEndY - perpY * (headWidth / 2);
 
     const opacity = arrow.opacity ?? 0.85;
+    const outlinePad = Math.max(0.02, Math.min(0.03, strokeWidth * 0.24));
+    const outlineColor = '#141311';
+    const dashArray = arrow.dashed
+      ? `0.14 ${(strokeWidth + outlinePad * 2 + 0.085).toFixed(3)}`
+      : undefined;
     const isCompactNumberLabel = Boolean(
       arrow.label && (arrow.layer === 'vision' || /^(?:#?\d+|v\d+!?)$/i.test(arrow.label))
     );
@@ -503,6 +515,25 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     return (
       <g key={key} style={{ pointerEvents: 'none' }}>
         <g opacity={opacity} style={{ pointerEvents: 'none' }}>
+          {/* Unified dark outline pass (shaft + arrowhead) */}
+          <line
+            x1={sx}
+            y1={sy}
+            x2={lineEndX}
+            y2={lineEndY}
+            stroke={outlineColor}
+            strokeWidth={strokeWidth + outlinePad * 2}
+            strokeLinecap="round"
+            strokeDasharray={dashArray}
+          />
+          <polygon
+            points={`${p1x},${p1y} ${p2x},${p2y} ${p3x},${p3y}`}
+            fill={outlineColor}
+            stroke={outlineColor}
+            strokeWidth={outlinePad * 2}
+            strokeLinejoin="round"
+          />
+          {/* Inner colored fill pass */}
           <line
             x1={sx}
             y1={sy}
@@ -510,8 +541,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             y2={lineEndY}
             stroke={arrow.color}
             strokeWidth={strokeWidth}
-            strokeLinecap={arrow.dashed ? 'butt' : 'round'}
-            strokeDasharray={arrow.dashed ? '0.2 0.12' : undefined}
+            strokeLinecap="round"
+            strokeDasharray={dashArray}
           />
           <polygon points={`${p1x},${p1y} ${p2x},${p2y} ${p3x},${p3y}`} fill={arrow.color} />
         </g>

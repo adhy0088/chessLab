@@ -62,6 +62,8 @@ export interface BoardArrow {
   width?: number;
   dashed?: boolean;
   layer: 'book' | 'strategy' | 'engine' | 'vision' | 'threat' | 'user' | 'preview';
+  /** Lower numbers (e.g. 1) render on top of higher numbers (e.g. 2, 3...) within the same layer */
+  priority?: number;
   label?: string;
   /** When set, clicking this arrow toggles the GPS dashed PV trail for this engine MultiPV line */
   gpsMultipv?: number;

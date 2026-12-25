@@ -1566,8 +1566,11 @@ export function App() {
 
     // 1. Background strategy arrows (when global toggle is ON and no pinned/hovered strategy)
     if (showStrategyArrows && !pinnedStrategy && !hoveredStrategy) {
-      for (const strat of strategyReport.suggestions.slice(0, 2)) {
-        for (const ar of strat.arrows) {
+      const strats = strategyReport.suggestions.slice(0, 2);
+      for (let si = strats.length - 1; si >= 0; si--) {
+        const strat = strats[si];
+        for (let ai = strat.arrows.length - 1; ai >= 0; ai--) {
+          const ar = strat.arrows[ai];
           list.push({
             from: ar.from,
             to: ar.to,
@@ -1576,6 +1579,7 @@ export function App() {
             width: 0.075,
             dashed: true,
             layer: 'strategy',
+            priority: si * 10 + ai + 1,
             goalTitle: strat.title,
             goalText: strat.description,
           });
@@ -1585,8 +1589,10 @@ export function App() {
 
     // 2. Opening Book Arrows (Abu-abu / Gray)
     if (showBookArrows && bookInfo.candidates.length > 0) {
+      const bookCands = bookInfo.candidates.slice(0, 6);
       const maxWeight = Math.max(...bookInfo.candidates.map((c) => c.weight), 1);
-      for (const cand of bookInfo.candidates.slice(0, 6)) {
+      for (let i = bookCands.length - 1; i >= 0; i--) {
+        const cand = bookCands[i];
         const isHovered = hoveredBookMove?.uci === cand.uci;
         const ratio = cand.weight / maxWeight;
         list.push({
@@ -1596,6 +1602,7 @@ export function App() {
           opacity: isHovered ? 0.95 : 0.42 + ratio * 0.36,
           width: isHovered ? 0.13 : 0.065 + ratio * 0.045,
           layer: isHovered ? 'preview' : 'book',
+          priority: isHovered ? 0 : i + 1,
           label: isHovered ? cand.san : undefined,
           goalTitle: `${t.tabBook} · ${cand.san}`,
           goalText:
@@ -1613,6 +1620,7 @@ export function App() {
         opacity: 0.95,
         width: 0.13,
         layer: 'preview',
+        priority: 0,
         label: hoveredBookMove.san,
         goalTitle: `${t.tabBook} · ${hoveredBookMove.san}`,
         goalText:
@@ -1651,6 +1659,7 @@ export function App() {
           opacity: gpsRouteInfo ? 0.24 : hasCalibrated ? style.opacity * 0.5 : style.opacity,
           width: style.width,
           layer: 'engine',
+          priority: rankNum,
           label: `#${rankNum}`,
           gpsMultipv: rankNum,
           goalTitle: `${t.toggleEngine} #${rankNum}`,
@@ -1666,6 +1675,7 @@ export function App() {
           opacity: hoverCalibrated ? 0.98 : 0.92,
           width: hoverCalibrated ? 0.14 : 0.125,
           layer: hoverCalibrated ? 'preview' : 'engine',
+          priority: 0,
           label: `${engineStepPct}%`,
           goalTitle: t.targetAccArrowTitle(engineStepPct, calibratedPick.san),
           goalText: t.targetAccArrowDesc(
@@ -1697,6 +1707,7 @@ export function App() {
           width: 0.1 - progress * 0.032,
           dashed: true,
           layer: 'preview',
+          priority: s.step,
           label: `${s.step}`,
           goalTitle:
             language === 'en'
@@ -1713,6 +1724,7 @@ export function App() {
         opacity: 0.96,
         width: 0.13,
         layer: 'preview',
+        priority: 1,
         label: `#${gpsRouteInfo.multipv}`,
         gpsMultipv: gpsRouteInfo.multipv,
         goalTitle: `${t.toggleEngine} #${gpsRouteInfo.multipv}`,
@@ -1734,6 +1746,7 @@ export function App() {
         opacity: 0.96,
         width: 0.135,
         layer: 'preview',
+        priority: 0,
         label: `#${hoveredEngineLine.multipv} ${hoveredEngineLine.pvSan[0] || ''}`.trim(),
       });
     }
@@ -1748,20 +1761,7 @@ export function App() {
       isMyTurn;
 
     if (visionActive && targetOpeningStatus?.preset.isTrap && trapAnalysis) {
-      if (trapAnalysis.primaryMove) {
-        list.push({
-          from: trapAnalysis.primaryMove.from,
-          to: trapAnalysis.primaryMove.to,
-          color: trapAnalysis.primaryMove.color,
-          opacity: 0.95,
-          width: trapAnalysis.condition === 'sprung' ? 0.14 : 0.125,
-          dashed: trapAnalysis.primaryMove.dashed,
-          layer: 'vision',
-          label: `v${nextVisionIdx++}`,
-          goalTitle: `${targetOpeningStatus.preset.name.split('(')[0].trim()} · ${trapAnalysis.conditionLabel}`,
-          goalText: trapAnalysis.conditionSummary,
-        });
-      }
+      const primaryIdx = trapAnalysis.primaryMove ? nextVisionIdx++ : null;
 
       if (showTrapGps && !gpsRouteInfo && trapAnalysis.gpsSteps.length > 1) {
         const steps = trapAnalysis.gpsSteps;
@@ -1789,11 +1789,28 @@ export function App() {
             width: 0.098 - progress * 0.028,
             dashed: true,
             layer: 'vision',
+            priority: s.step,
             label: `v${s.step}`,
             goalTitle: `${t.trapEngineAnalysis} · ${s.step}.${s.san}`,
             goalText: trapAnalysis.conditionSummary,
           });
         }
+      }
+
+      if (trapAnalysis.primaryMove && primaryIdx !== null) {
+        list.push({
+          from: trapAnalysis.primaryMove.from,
+          to: trapAnalysis.primaryMove.to,
+          color: trapAnalysis.primaryMove.color,
+          opacity: 0.95,
+          width: trapAnalysis.condition === 'sprung' ? 0.14 : 0.125,
+          dashed: trapAnalysis.primaryMove.dashed,
+          layer: 'vision',
+          priority: primaryIdx,
+          label: `v${primaryIdx}`,
+          goalTitle: `${targetOpeningStatus.preset.name.split('(')[0].trim()} · ${trapAnalysis.conditionLabel}`,
+          goalText: trapAnalysis.conditionSummary,
+        });
       }
     } else if (visionActive && targetOpeningStatus?.status === 'on-track' && targetOpeningStatus.nextMove) {
       const targetPlan =
@@ -1812,6 +1829,7 @@ export function App() {
         hybridDecision?.deltaCpFromBest !== undefined
           ? ` (${formatCpDelta(hybridDecision.deltaCpFromBest)} ${t.vsBestLabel})`
           : '';
+      const visionIdx = nextVisionIdx++;
       list.push({
         from: targetOpeningStatus.nextMove.from,
         to: targetOpeningStatus.nextMove.to,
@@ -1820,7 +1838,8 @@ export function App() {
         width: 0.125,
         dashed: exceedsTol,
         layer: 'vision',
-        label: `v${nextVisionIdx++}`,
+        priority: visionIdx,
+        label: `v${visionIdx}`,
         goalTitle: `Target · ${targetOpeningStatus.nextMove.san}${evalTag}`,
         goalText: exceedsTol
           ? `${t.hybridExceedsTolerance}${deltaTag}. ${targetPlan}`
@@ -1833,6 +1852,7 @@ export function App() {
       objectiveEnginePick.line.pvUci[0]?.length >= 4
     ) {
       const uci = objectiveEnginePick.line.pvUci[0];
+      const visionIdx = nextVisionIdx++;
       list.push({
         from: uci.slice(0, 2),
         to: uci.slice(2, 4),
@@ -1841,14 +1861,19 @@ export function App() {
         width: 0.1,
         dashed: true,
         layer: 'vision',
-        label: `v${nextVisionIdx++}`,
+        priority: visionIdx,
+        label: `v${visionIdx}`,
         goalTitle: `${t.objectivePickPrefix} · ${objectiveEnginePick.line.pvSan[0]}`,
         goalText: `${language === 'en' ? objectiveEnginePick.reasonEn : objectiveEnginePick.reasonId} — ${describeEngineLineGoal(currentFen, objectiveEnginePick.line, language)}`,
       });
     }
 
     if (pinnedStrategy && !currentChess.isGameOver()) {
-      for (const ar of pinnedStrategy.arrows) {
+      const startIdx = nextVisionIdx;
+      nextVisionIdx += pinnedStrategy.arrows.length;
+      for (let i = pinnedStrategy.arrows.length - 1; i >= 0; i--) {
+        const ar = pinnedStrategy.arrows[i];
+        const idx = startIdx + i;
         list.push({
           from: ar.from,
           to: ar.to,
@@ -1857,7 +1882,8 @@ export function App() {
           width: 0.11,
           dashed: true,
           layer: 'vision',
-          label: `v${nextVisionIdx++}`,
+          priority: idx,
+          label: `v${idx}`,
           goalTitle: pinnedStrategy.title,
           goalText: pinnedStrategy.description,
         });
@@ -1866,7 +1892,8 @@ export function App() {
 
     // Temporary hovered strategy preview
     if (hoveredStrategy && hoveredStrategy.id !== pinnedStrategy?.id) {
-      for (const ar of hoveredStrategy.arrows) {
+      for (let i = hoveredStrategy.arrows.length - 1; i >= 0; i--) {
+        const ar = hoveredStrategy.arrows[i];
         list.push({
           from: ar.from,
           to: ar.to,
@@ -1875,6 +1902,7 @@ export function App() {
           width: 0.105,
           dashed: true,
           layer: 'preview',
+          priority: i + 1,
           label: ar.label,
         });
       }
@@ -1900,18 +1928,6 @@ export function App() {
         ? 0.72
         : 0.56;
 
-      list.push({
-        from: currentThreat.from,
-        to: currentThreat.to,
-        color: currentThreat.color,
-        opacity: threatOpacity,
-        width: hoverThreat ? Math.max(threatWidth, 0.13) : threatWidth,
-        layer: hoverThreat ? 'preview' : 'threat',
-        label: hoverThreat ? currentThreat.severityLabel : undefined,
-        goalTitle: currentThreat.severityLabel,
-        goalText: currentThreat.description,
-      });
-
       if (currentThreat.extraArrows) {
         for (const ex of currentThreat.extraArrows) {
           list.push({
@@ -1921,11 +1937,25 @@ export function App() {
             opacity: threatOpacity,
             width: threatWidth,
             layer: 'threat',
+            priority: 2,
             goalTitle: currentThreat.severityLabel,
             goalText: currentThreat.description,
           });
         }
       }
+
+      list.push({
+        from: currentThreat.from,
+        to: currentThreat.to,
+        color: currentThreat.color,
+        opacity: threatOpacity,
+        width: hoverThreat ? Math.max(threatWidth, 0.13) : threatWidth,
+        layer: hoverThreat ? 'preview' : 'threat',
+        priority: 1,
+        label: hoverThreat ? currentThreat.severityLabel : undefined,
+        goalTitle: currentThreat.severityLabel,
+        goalText: currentThreat.description,
+      });
     }
 
     // 5. User right-click annotation arrows
