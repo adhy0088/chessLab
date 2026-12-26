@@ -66,6 +66,17 @@ export const MOVE_NOTES_EN: Record<string, string> = {
   'Nxc7#': 'Smothered-style checkmate on c7 completing the Halosar Trap.',
   'Qh2#': 'Checkmate on h2 finishing the Siberian Trap after ...Nd4!.',
   'Nd3#': 'Instant smothered checkmate on d3 finishing the Kieninger Trap.',
+  'Nd6#': 'Smothered checkmate on d6 finishing the Caro-Kann trap.',
+  'Bg6+': 'Discovered check from the light-squared bishop forcing the Black king away from d8.',
+  'Nxc7+': 'Deadly knight fork on c7 attacking the king and a8 rook simultaneously.',
+  Rxe4: 'Captures the knight while exploiting the e-file pin in the Tarrasch Trap.',
+  Bc7: 'Locks the Black queen completely inside d8 in the Rubinstein Trap.',
+  'exd6+': 'Discovered check against the e8 king winning Black’s queen.',
+  'Bxg3+': 'Bishop check shattering White’s kingside shelter and exposing the d1 queen.',
+  Qxd8: 'Captures Black’s undefended queen after the discovered check.',
+  Qxd1: 'Captures White’s queen following the Fajarowicz Trap combination.',
+  Nxf2: 'Knight sacrifice on f2 ripping open the White king’s fortress.',
+  cxd3: 'Sharp counter-capture attacking White’s queen and winning a clean piece.',
 };
 
 export interface OpeningTextEn {
@@ -380,5 +391,60 @@ export const OPENING_TEXT_EN: Record<string, OpeningTextEn> = {
     description: 'Advanced Trap #4: Subtle Ruy Lopez Berlin ambush! 4...Ne7 baits 5.Nxe5? and springs 5...c6! 6...Qa5+ winning a piece.',
     planWhite: 'Ignore the e5 pawn on move 5 and castle/play c3; after 5.Nxe5?, the b5 bishop and e5 knight cannot both survive.',
     planBlack: 'Tuck the knight to e7; if White grabs 5.Nxe5?, play ...c6! and ...Qa5+ to fork the king and e5 knight.',
+  },
+  'trap-petrov-copycat': {
+    description: 'Beginner Trap (White): Punishes copycat 3...Nxe4?! followed by 4...Nf6?? with the discovered check 5.Nc6+! winning the queen.',
+    planWhite: 'After 3.Nxe5 Nxe4?, immediately play 4.Qe2!; if the knight retreats 4...Nf6??, strike 5.Nc6+!.',
+    planBlack: 'In the Petrov Defense, push 3...d6 first to chase the e5 knight before recapturing on e4.',
+  },
+  'trap-caro-smother': {
+    description: 'Beginner Trap (White): Fastest trap in the Caro-Kann! 5.Qe2 baits natural 5...Nbd7?? into an instant 6.Nd6# smothered mate.',
+    planWhite: 'Pin the e7 pawn along the e-file with Qe2; as soon as Black plays ...Nbd7??, deliver 6.Nd6#.',
+    planBlack: 'Develop the c8 bishop to f5 or trade ...Nxe4 before placing a knight on d7.',
+  },
+  'trap-icbm-tennison': {
+    description: 'Viral Trap (White): Gambit ambush vs the Scandinavian! Baits 5...h6?? then explodes with 6.Nxf7! Kxf7 7.Bg6+! winning the queen.',
+    planWhite: 'Lure ...h6?? with Ng5 and Bd3; once Black kicks with ...h6??, sacrifice Nxf7! followed by Bg6+! Qxd8.',
+    planBlack: 'Avoid 5...h6??; defend solidly with 5...e6 or 5...Nc6 to keep the b1–h7 diagonal closed.',
+  },
+  'trap-magnus-smith': {
+    description: 'Intermediate Trap (White): Punishes an early 6...g6?! fianchetto in the Sicilian! 8.e5! lures 8...dxe5?? into 9.Bxf7+! Qxd8.',
+    planWhite: 'Trade Nxc6 and push e5!; if Black captures 8...dxe5??, strike Bxf7+! Kxf7 Qxd8.',
+    planBlack: 'Do not play 8...dxe5??; respond with 8...Ng4 or prefer 6...e6 over 6...g6?!.',
+  },
+  'trap-jobava-fork': {
+    description: 'Beginner Trap (White): Practical Jobava London ambush! After 3...Bf5 4.Nb5, natural 4...e6?? walks straight into 5.Nxc7+! winning the rook.',
+    planWhite: 'Set up Nc3 and Bf4, then leap Nb5 eyeing c7; after ...e6??, play Nxc7+ Nxa8.',
+    planBlack: 'Defend c7 immediately with 4...Na6 or 4...a6 before playing ...e6.',
+  },
+  'trap-vienna-gambit': {
+    description: 'Intermediate Trap (White): Sharp Vienna Gambit trap vs 3...exf4 4...Qe7! After 8.Nd5 Qd7??, 9.Nxc7+ Qxc7 10.exd6+! wins the queen.',
+    planWhite: 'Push e5, pin the queen with Qe2, seize d4, and jump Nd5 targeting c7.',
+    planBlack: 'Answer the Vienna Gambit 3.f4 with the central counterstrike 3...d5! rather than 3...exf4.',
+  },
+  'trap-tarrasch-ruy': {
+    description: 'Advanced Trap (White): Classic GM Tarrasch ambush in the Open Ruy Lopez! Natural 11...Qd7?? loses a piece to 12.Nxe6 fxe6 13.Rxe4!.',
+    planWhite: 'Place Re1 and jump Nd4; if Black plays 11...Qd7??, trade Nxe6 and capture Rxe4 exploiting the d5 pin.',
+    planBlack: 'Avoid 11...Qd7?? here; trade 11...Nxd4 or play 11...Nc5 instead.',
+  },
+  'trap-rubinstein-qgd': {
+    description: 'Advanced Trap (White): Akiba Rubinstein masterpiece! After 12...f5?, 13.Nxd5! cxd5?? allows 14.Bc7! trapping the d8 queen completely.',
+    planWhite: 'Drop the bishop to f4 waiting for ...f5?; strike 13.Nxd5! then seal the queen in with 14.Bc7!.',
+    planBlack: 'Never recapture 13...cxd5?? and avoid weakening the back rank with 12...f5?.',
+  },
+  'trap-englund-refuted': {
+    description: 'Intermediate Trap (White): Best punishment against the Englund Gambit! Allow ...Qxb2 then play 6.Nc3! 7.Rb1 8.Nd5! trapping Black’s queen.',
+    planWhite: 'Block with Bd2, develop Nc3, Rb1, and Nd5!; the Nxc7+ fork collapses Black’s queenside.',
+    planBlack: 'When playing the Englund Gambit, avoid chasing the poisoned b2 pawn once 6.Nc3! appears.',
+  },
+  'trap-cambridge-springs': {
+    description: 'Intermediate Trap (Black): Classic QGD Cambridge Springs trap! Against 9.Bd3?, strike 9...dxc4! hitting both bishops and winning a full piece.',
+    planWhite: 'Avoid 9.Bd3? against ...Qa5 + ...Bb4; play Be2 or trade Bxf6 first.',
+    planBlack: 'Build ...Qa5 + ...Bb4 pressure, then snap 9...dxc4! if White carelessly plays 9.Bd3?.',
+  },
+  'trap-fajarowicz': {
+    description: 'Intermediate Trap (Black): Lethal Budapest Fajarowicz ambush! Natural 6.g3?? trying to kick the d6 bishop collapses to 6...Nxf2! 7.Kxf2 Bxg3+!.',
+    planWhite: 'Never play 6.g3?? while Black’s knight sits actively on e4; develop Nf3 or Nd2 instead.',
+    planBlack: 'Plant 3...Ne4, open lines with ...d6 and ...Bxd6; if White plays g3??, unleash 6...Nxf2!.',
   },
 };

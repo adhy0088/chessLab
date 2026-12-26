@@ -40,6 +40,8 @@ interface ChessBoardProps {
   onEditRightClickSquare?: (square: string) => void;
   onEditMovePiece?: (from: string, to: string) => void;
   onEditDeleteSquare?: (square: string) => void;
+  mateSquares?: string[];
+  bestMoveSquare?: string | null;
   lang?: AppLanguage;
 }
 
@@ -142,6 +144,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   onEditRightClickSquare,
   onEditMovePiece,
   onEditDeleteSquare,
+  mateSquares,
+  bestMoveSquare,
   lang = 'en',
 }) => {
   const t = TRANSLATIONS[lang];
@@ -368,8 +372,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     const ux = dx / len;
     const uy = dy / len;
     const strokeWidth = arrow.width ?? 0.105;
-    const headLength = Math.max(0.24, strokeWidth * 2.35);
-    const headWidth = Math.max(0.26, strokeWidth * 2.55);
+    const headLength = Math.max(0.17, strokeWidth * 2.35);
+    const headWidth = Math.max(0.19, strokeWidth * 2.55);
     const startOffset = 0.24;
     const endOffset = 0.1;
     const isCurved = Math.abs(curveOffset) >= 0.005;
@@ -742,6 +746,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       ? `0.14 ${(strokeWidth + outlinePad * 2 + 0.085).toFixed(3)}`
       : undefined;
     const isTrapTextLabel = Boolean(arrow.label && /^trap\b/i.test(arrow.label));
+    const isPrimaryTrapLabel = Boolean(
+      arrow.label && /^trap(?:\s*1|!)?$/i.test(arrow.label)
+    );
     const isCompactNumberLabel = Boolean(
       arrow.label &&
         (arrow.layer === 'vision' ||
@@ -821,17 +828,19 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             textAnchor="middle"
             dominantBaseline="central"
             fontSize={
-              isTrapTextLabel
-                ? 0.165
+              isPrimaryTrapLabel
+                ? 0.18
+                : isTrapTextLabel
+                ? 0.142
                 : arrow.label.startsWith('#') || arrow.layer === 'vision' || arrow.layer === 'book'
                 ? 0.215
                 : 0.2
             }
-            fontWeight={800}
+            fontWeight={isTrapTextLabel && !isPrimaryTrapLabel ? 700 : 800}
             fontFamily="'JetBrains Mono', monospace"
             fill={tipFillColor}
             stroke="#141311"
-            strokeWidth={isTrapTextLabel ? 0.058 : 0.068}
+            strokeWidth={isPrimaryTrapLabel ? 0.062 : isTrapTextLabel ? 0.046 : 0.068}
             strokeLinejoin="round"
             style={{ paintOrder: 'stroke', pointerEvents: 'none' }}
           >
@@ -954,6 +963,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               const squareHighlight = editMode
                 ? undefined
                 : highlights.find((h) => h.square === squareName);
+              const isMateSquare = !editMode && Boolean(mateSquares?.includes(squareName));
+              const isBestMoveSquare = !editMode && bestMoveSquare === squareName;
 
               let bgColor = isLight ? palette.light : palette.dark;
               if (isLastMove || isSelected) {
@@ -989,6 +1000,39 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                     />
                   )}
 
+                  {/* Faded Checkmate Potential Square Box ("kotak buram") */}
+                  {isMateSquare && (
+                    <div
+                      className="absolute inset-[3px] rounded-[3px] pointer-events-none z-10"
+                      style={{
+                        backgroundColor: 'rgba(224, 62, 56, 0.16)',
+                        border: '2px solid rgba(248, 113, 113, 0.44)',
+                        boxShadow: 'inset 0 0 10px rgba(224, 62, 56, 0.2)',
+                        filter: 'blur(0.4px)',
+                      }}
+                    />
+                  )}
+
+                  {/* Faded Best Move Potential Star ("bintang buram") */}
+                  {isBestMoveSquare && (
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
+                      <svg
+                        viewBox="0 0 24 24"
+                        className="w-[56%] h-[56%] opacity-[0.34]"
+                        style={{ filter: 'blur(0.45px)' }}
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.51L12 17.3l-5.84 3.08 1.11-6.51-4.72-4.6 6.53-.95L12 2.4z"
+                          fill="#f5d05c"
+                          stroke="#f5d05c"
+                          strokeWidth="0.9"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </div>
+                  )}
+
                   {/* Check King Radial Warning Glow */}
                   {isCheckKing && (
                     <div
@@ -1018,6 +1062,33 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                     >
                       {file}
                     </span>
+                  )}
+
+                  {/* Subtle corner markers when piece occupies square */}
+                  {isMateSquare && (
+                    <span
+                      className="absolute top-[2px] right-[3px] text-[10px] sm:text-[11px] font-bold leading-none pointer-events-none z-30 opacity-65"
+                      style={{
+                        color: '#fecaca',
+                        textShadow: '0 1px 2px rgba(0,0,0,0.65)',
+                      }}
+                    >
+                      #
+                    </span>
+                  )}
+
+                  {isBestMoveSquare && (
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="absolute bottom-[2px] left-[3px] w-[11px] h-[11px] pointer-events-none z-30 opacity-55"
+                      style={{ filter: 'drop-shadow(0 1px 1px rgba(0,0,0,0.65))' }}
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.51L12 17.3l-5.84 3.08 1.11-6.51-4.72-4.6 6.53-.95L12 2.4z"
+                        fill="#f5d05c"
+                      />
+                    </svg>
                   )}
 
                   {/* Legal Move Indicator (Dot or Capture Ring) */}
