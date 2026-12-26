@@ -594,13 +594,20 @@ export function analyzeActiveTrap(params: {
   if (lineReachedPayoff || (engineSeesTrapPayoff && isTrapSidesTurn)) {
     const activeStrikeLine = goalPick?.line || leadLine;
     const engineSteps = activeStrikeLine
-      ? buildStepsFromEngineLine(fen, activeStrikeLine, trapSide, 8)
+      ? buildStepsFromEngineLine(fen, activeStrikeLine, trapSide, 16)
       : [];
     const trapSteps =
       targetStatus === 'on-track'
-        ? buildStepsFromSan(fen, preset.moves.slice(stepIndex), trapSide, 0, 8)
+        ? buildStepsFromSan(fen, preset.moves.slice(stepIndex), trapSide, 0, 16)
         : [];
-    const gpsSteps = engineSteps.length > 0 ? engineSteps : trapSteps;
+    const engineReachesMate = engineSteps.some((s) => s.san.endsWith('#'));
+    const useEngineSteps =
+      engineSteps.length > 0 &&
+      (targetStatus !== 'on-track' ||
+        trapSteps.length === 0 ||
+        engineReachesMate ||
+        (engineSteps.length >= trapSteps.length && engineSteps[0]?.uci === trapSteps[0]?.uci));
+    const gpsSteps = useEngineSteps ? engineSteps : trapSteps;
     const firstStep = gpsSteps[0];
 
     const { trapGoals, goalProgressPct } = evaluateTrapGoals({
@@ -642,7 +649,7 @@ export function analyzeActiveTrap(params: {
           }
         : undefined,
       gpsSteps,
-      gpsSource: engineSteps.length > 0 ? 'engine-punish' : 'trap-line',
+      gpsSource: useEngineSteps ? 'engine-punish' : 'trap-line',
       engineScoreText,
       trapMoveEvalText: engineScoreText,
       deltaCpFromBest: 0,
@@ -669,7 +676,7 @@ export function analyzeActiveTrap(params: {
   if (targetStatus === 'on-track' && nextMove) {
     const remainingMoves = preset.moves.slice(stepIndex);
     const triggerOffset = Math.max(0, triggerPly - stepIndex - 1);
-    const gpsSteps = buildStepsFromSan(fen, remainingMoves, trapSide, triggerOffset, 8);
+    const gpsSteps = buildStepsFromSan(fen, remainingMoves, trapSide, triggerOffset, 16);
 
     const multipvHit = engineLines.find((l) => l.pvUci[0] === nextMove.uci);
     const targetEval: BookMoveEval | undefined = multipvHit
@@ -870,7 +877,7 @@ export function analyzeActiveTrap(params: {
   // 4. Trap Complete OR Opponent Dodged -> Goal-Focused Adaptive Engine Trap Plan keeps Vision ON!
   const activeEngineLine = goalPick?.line || leadLine;
   const gpsSteps = activeEngineLine
-    ? buildStepsFromEngineLine(fen, activeEngineLine, trapSide, 8)
+    ? buildStepsFromEngineLine(fen, activeEngineLine, trapSide, 16)
     : [];
   const firstStep = gpsSteps[0];
 
@@ -1054,6 +1061,11 @@ function getTrapIndex(): IndexedTrapEntry[] {
       }
     }
 
+    const finalKey = normalizeFenKey(replay.fen());
+    if (!stepMap.has(finalKey)) {
+      stepMap.set(finalKey, { stepIndex: preset.moves.length });
+    }
+
     return {
       preset,
       triggerPly,
@@ -1117,12 +1129,21 @@ export function scanTrapLibrary(params: {
   const candidates: TrapRadarCandidate[] = [];
   const candidateUcis: string[] = [];
 
+  let boardOver = false;
+  try {
+    boardOver = new Chess(fen).isGameOver();
+  } catch {
+    boardOver = false;
+  }
+
   for (const entry of getTrapIndex()) {
     if (entry.preset.side !== orientation) continue;
     const match = entry.stepMap.get(key);
-    if (!match || !match.nextMove) continue;
+    if (!match) continue;
+    const isCompleteStep = !match.nextMove;
+    if (isCompleteStep && boardOver) continue;
 
-    if (match.nextMove.uci) {
+    if (match.nextMove?.uci) {
       candidateUcis.push(match.nextMove.uci);
     }
 
@@ -1130,7 +1151,7 @@ export function scanTrapLibrary(params: {
       preset: entry.preset,
       fen,
       currentPly,
-      targetStatus: 'on-track',
+      targetStatus: isCompleteStep ? 'complete' : 'on-track',
       stepIndex: match.stepIndex,
       nextMove: match.nextMove,
       engineLines,
@@ -1139,6 +1160,10 @@ export function scanTrapLibrary(params: {
       allowInaccuracy,
       lang,
     });
+
+    if (isCompleteStep && !analysis.primaryMove && analysis.gpsSteps.length === 0) {
+      continue;
+    }
 
     const pliesToTrigger = Math.max(0, entry.triggerPly - match.stepIndex);
     let likelihoodPct = 42;
