@@ -65,7 +65,7 @@ export interface BoardArrow {
   /** Lower numbers (e.g. 1) render on top of higher numbers (e.g. 2, 3...) within the same layer */
   priority?: number;
   label?: string;
-  /** When set, clicking this arrow toggles the GPS dashed PV trail for this engine MultiPV line */
+  /** When set, clicking this arrow toggles the dashed PV trail for this engine MultiPV line */
   gpsMultipv?: number;
   /** Strategic explanation displayed in the board footer when the user clicks the arrow shaft */
   goalTitle?: string;
@@ -256,6 +256,34 @@ export interface TrapAnalysisResult {
   expectedBaitSan: string | null;
   recommendedPlayUci: string | null;
   recommendedPlaySan: string | null;
+}
+
+export type TrapLikelihoodTier = 'ready' | 'high' | 'medium' | 'low';
+
+export interface TrapRadarCandidate {
+  preset: OpeningPreset;
+  stepIndex: number;
+  totalSteps: number;
+  triggerPly: number;
+  pliesToTrigger: number;
+  nextMove?: {
+    from: string;
+    to: string;
+    uci: string;
+    san: string;
+    moveNumberLabel: string;
+  };
+  likelihoodPct: number;
+  likelihoodTier: TrapLikelihoodTier;
+  likelihoodLabel: string;
+  baitHint: string | null;
+  analysis: TrapAnalysisResult;
+}
+
+export interface TrapRadarResult {
+  candidates: TrapRadarCandidate[];
+  bestCandidate: TrapRadarCandidate | null;
+  candidateUcis: string[];
 }
 
 export interface OpeningPreset {

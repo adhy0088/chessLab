@@ -40,6 +40,7 @@ import type {
   StrategySuggestion,
   TrapAnalysisResult,
   TrapLevel,
+  TrapRadarResult,
 } from '../types/chess';
 
 export interface TargetOpeningStatus {
@@ -94,6 +95,9 @@ interface OpeningPanelProps {
   onLoadOpening: (preset: OpeningPreset) => void;
   onResetBoard: () => void;
   trapAnalysis: TrapAnalysisResult | null;
+  trapRadar: TrapRadarResult | null;
+  showTrapArrows: boolean;
+  onToggleTrapArrows: () => void;
   showTrapGps: boolean;
   onToggleTrapGps: () => void;
   allowTrapInaccuracy: boolean;
@@ -151,6 +155,9 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
   onLoadOpening,
   onResetBoard,
   trapAnalysis,
+  trapRadar,
+  showTrapArrows,
+  onToggleTrapArrows,
   showTrapGps,
   onToggleTrapGps,
   allowTrapInaccuracy,
@@ -161,9 +168,18 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
 }) => {
   const t = TRANSLATIONS[lang];
   const isMyTurn = currentTurn === (playerSide === 'white' ? 'w' : 'b');
-  const [familyFilter, setFamilyFilter] = useState<'all' | 'saved' | 'gambit' | 'trap' | 'd4' | 'flank'>('trap');
+
+  // Book tab state (Opening & Gambit Library + Position Book Moves)
+  const [bookSubTab, setBookSubTab] = useState<'library' | 'moves'>('library');
+  const [familyFilter, setFamilyFilter] = useState<'all' | 'saved' | 'gambit' | 'e4' | 'd4' | 'flank'>('all');
   const [sideFilter, setSideFilter] = useState<'all' | 'white' | 'black'>('all');
   const [query, setQuery] = useState('');
+
+  // Trap tab state (Trap Radar + Trap Library)
+  const [trapLevelFilter, setTrapLevelFilter] = useState<'all' | 'saved' | 1 | 2 | 3>('all');
+  const [trapSideFilter, setTrapSideFilter] = useState<'all' | 'white' | 'black'>('all');
+  const [trapQuery, setTrapQuery] = useState('');
+
   const [goalsExpanded, setGoalsExpanded] = useState(true);
   const [trapGoalsExpanded, setTrapGoalsExpanded] = useState(true);
 
@@ -211,18 +227,22 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
     });
   }, [bookPickerQuery, bookmarkedIds]);
 
-  const filteredPresets = useMemo(() => {
+  // All non-trap Openings & Gambits live in Tab Book
+  const allOpeningAndGambitPresets = useMemo(
+    () => OPENING_PRESETS.filter((p) => !p.isTrap),
+    []
+  );
+
+  const filteredBookPresets = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const filtered = OPENING_PRESETS.filter((p) => {
+    const filtered = allOpeningAndGambitPresets.filter((p) => {
       if (sideFilter !== 'all' && p.side !== sideFilter) return false;
       if (familyFilter === 'saved' && !bookmarkedIds.includes(p.id)) return false;
       if (familyFilter === 'gambit' && !isPresetGambit(p)) return false;
-      if (familyFilter === 'trap' && !p.isTrap) return false;
       if (
         familyFilter !== 'all' &&
         familyFilter !== 'saved' &&
         familyFilter !== 'gambit' &&
-        familyFilter !== 'trap' &&
         p.family !== familyFilter
       ) {
         return false;
@@ -236,12 +256,7 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
       );
     });
 
-    if (familyFilter === 'trap') {
-      // Strictly ordered from Beginner (1) at top -> Intermediate (2) -> Advanced (3)
-      return [...filtered].sort((a, b) => (a.trapLevel ?? 9) - (b.trapLevel ?? 9));
-    }
-
-    return filtered.sort((a, b) => {
+    return [...filtered].sort((a, b) => {
       const idxA = bookmarkedIds.indexOf(a.id);
       const idxB = bookmarkedIds.indexOf(b.id);
       if (idxA !== -1 && idxB !== -1) return idxA - idxB;
@@ -249,7 +264,32 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
       if (idxB !== -1) return 1;
       return 0;
     });
-  }, [bookmarkedIds, familyFilter, query, sideFilter]);
+  }, [allOpeningAndGambitPresets, bookmarkedIds, familyFilter, query, sideFilter]);
+
+  // All Traps live in Tab Trap
+  const filteredTrapPresets = useMemo(() => {
+    const q = trapQuery.trim().toLowerCase();
+    const filtered = OPENING_PRESETS.filter((p) => {
+      if (!p.isTrap) return false;
+      if (trapSideFilter !== 'all' && p.side !== trapSideFilter) return false;
+      if (trapLevelFilter === 'saved' && !bookmarkedIds.includes(p.id)) return false;
+      if (
+        typeof trapLevelFilter === 'number' &&
+        p.trapLevel !== trapLevelFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.eco.toLowerCase().includes(q) ||
+        p.description.toLowerCase().includes(q) ||
+        Boolean(p.descriptionEn && p.descriptionEn.toLowerCase().includes(q))
+      );
+    });
+
+    return [...filtered].sort((a, b) => (a.trapLevel ?? 9) - (b.trapLevel ?? 9));
+  }, [bookmarkedIds, trapLevelFilter, trapQuery, trapSideFilter]);
 
   return (
     <div className="bg-[#262421] border border-[#383632] rounded-[4px] flex flex-col overflow-hidden h-[580px] lg:h-[680px]">
@@ -388,14 +428,12 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
         )}
       </div>
 
-      {/* Active Target Trap Vision + Engine GPS OR Standard Target Opening */}
+      {/* Active Target Trap Vision + Engine Analysis OR Standard Target Opening */}
       {targetOpeningStatus && targetOpeningStatus.preset.isTrap && trapAnalysis ? (
         <div
           className={`px-3 py-2 border-b space-y-2 shrink-0 max-h-[268px] overflow-y-auto ${
             trapAnalysis.condition === 'sprung'
               ? 'border-[#b58122] bg-[#302412]'
-              : trapAnalysis.condition === 'dodged'
-              ? 'border-[#25577a] bg-[#16232e]'
               : 'border-[#4a3e28] bg-[#262016]'
           }`}
         >
@@ -405,15 +443,11 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
               <span>{t.opponentTurnNotice}</span>
             </div>
           )}
-          {/* Header Row: Trap Name, Level Badge, GPS Toggle, Unpin */}
+          {/* Header Row: Trap Name, Level Badge, Trap Path Toggle, Unpin */}
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 flex-wrap text-[11px] font-semibold">
-                <Eye
-                  className={`w-3.5 h-3.5 shrink-0 ${
-                    trapAnalysis.condition === 'dodged' ? 'text-[#5cc2ff]' : 'text-[#f5b027]'
-                  }`}
-                />
+                <Eye className="w-3.5 h-3.5 shrink-0 text-[#f5b027]" />
                 <span className="text-[#ffe29a] truncate">
                   {targetOpeningStatus.preset.name.split('(')[0].trim()}
                 </span>
@@ -442,7 +476,7 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
                 onClick={onToggleTrapGps}
                 className={`px-1.5 py-0.5 rounded-[3px] border text-[10px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
                   showTrapGps
-                    ? 'bg-[#2ea8f0]/20 border-[#2ea8f0]/65 text-[#8fd4ff]'
+                    ? 'bg-[#e0a838]/20 border-[#e0a838]/70 text-[#ffd67a]'
                     : 'bg-[#1c1a16] border-[#3e3a33] text-[#8f8a82] hover:text-white'
                 }`}
                 title={t.trapGpsToggleTitle}
@@ -467,8 +501,6 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
             className={`px-2 py-1.5 rounded-[3px] border text-[10.5px] space-y-1 ${
               trapAnalysis.condition === 'sprung'
                 ? 'bg-[#3d2a0f] border-[#e0a838]/70 text-[#ffe6a3]'
-                : trapAnalysis.condition === 'dodged'
-                ? 'bg-[#142a3a] border-[#2ea8f0]/55 text-[#bde5ff]'
                 : trapAnalysis.condition === 'bait-turn'
                 ? 'bg-[#2b2016] border-[#9e662b]/60 text-[#f2cfa0]'
                 : 'bg-[#1e1a14] border-[#423829] text-[#ded6c6]'
@@ -478,8 +510,6 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
               <span className="font-semibold flex items-center gap-1 truncate">
                 {trapAnalysis.condition === 'sprung' ? (
                   <Zap className="w-3 h-3 text-[#ffca4d] shrink-0" />
-                ) : trapAnalysis.condition === 'dodged' ? (
-                  <Navigation className="w-3 h-3 text-[#5cc2ff] shrink-0" />
                 ) : (
                   <Crosshair className="w-3 h-3 text-[#e0a838] shrink-0" />
                 )}
@@ -494,11 +524,11 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
             <p className="text-[10px] opacity-90 leading-snug">{trapAnalysis.conditionSummary}</p>
           </div>
 
-          {/* Engine Trap GPS Analysis */}
+          {/* Engine Trap Analysis */}
           <div className="px-2 py-1.5 rounded-[3px] bg-[#191713] border border-[#342f26] space-y-1.5 text-[10px]">
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold text-[#cfcabf] flex items-center gap-1">
-                <ShieldAlert className="w-3 h-3 text-[#2ea8f0]" />
+                <ShieldAlert className="w-3 h-3 text-[#e0a838]" />
                 <span>{t.trapEngineAnalysis}</span>
               </span>
               <span
@@ -920,7 +950,7 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
         </div>
       )}
 
-      {/* Mode Switcher Tabs: Tab #1 = Vision, Tab #2 = Book, Tab #3 = Strategy */}
+      {/* Mode Switcher Tabs: Tab #1 = Trap, Tab #2 = Book (Library + Moves), Tab #3 = Strategy */}
       <div className="grid grid-cols-3 border-b border-[#383632] bg-[#1e1d1a] text-xs">
         <button
           type="button"
@@ -931,19 +961,25 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
               : 'text-[#8f8a82] border-transparent hover:text-[#d1cdc6]'
           }`}
         >
-          <Eye className="w-3.5 h-3.5 shrink-0" />
-          <span>{t.tabOpenings}</span>
+          <Zap className="w-3.5 h-3.5 shrink-0" />
+          <span>
+            {t.tabOpenings}
+            {showTrapArrows && trapRadar && trapRadar.candidates.length > 0
+              ? ` (${trapRadar.candidates.length})`
+              : ''}
+          </span>
         </button>
         <button
           type="button"
           onClick={() => onChangeMode('explorer')}
-          className={`py-2 font-medium transition-colors whitespace-nowrap cursor-pointer border-b-2 ${
+          className={`py-2 font-medium transition-colors whitespace-nowrap cursor-pointer border-b-2 flex items-center justify-center gap-1 ${
             mode === 'explorer'
               ? 'text-[#f2efe9] border-[#9aa0a6] bg-[#262421]'
               : 'text-[#8f8a82] border-transparent hover:text-[#d1cdc6]'
           }`}
         >
-          {t.tabBook} ({bookInfo.candidates.length})
+          <BookOpen className="w-3.5 h-3.5 shrink-0" />
+          <span>{t.tabBook}</span>
         </button>
         <button
           type="button"
@@ -958,189 +994,381 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
         </button>
       </div>
 
-      {/* TAB 1: Live Book Moves (with gray arrow preview) */}
+      {/* TAB 2: Book (Opening & Gambit Library for Pinning + Live Position Book Moves) */}
       {mode === 'explorer' && (
-        <div
-          className="flex-1 overflow-y-auto divide-y divide-[#302e2a]"
-          onMouseLeave={() => onHoverBookMove(null)}
-        >
-          {bookInfo.candidates.length > 0 ? (
-            <>
-              <div className="px-3 py-1.5 bg-[#1b1a18] text-[11px] text-[#8f8a82] flex items-center justify-between">
-                <span>{validatingBook ? t.validatingMoves : t.bookMovesHint}</span>
-                <span>{t.wdlHeader}</span>
-              </div>
-              {bookInfo.candidates.map((cand) => {
-                const isTargetNext = targetOpeningStatus?.nextMove?.uci === cand.uci;
-                const candEval = bookMoveEvals[cand.uci];
-                let deltaFromBest: number | null = null;
-                let exceedsTol = false;
-                if (candEval && bestEngineLine) {
-                  const bestCp = scoreToSideCp(bestEngineLine.scoreType, bestEngineLine.scoreValue, currentTurn);
-                  const candCp = scoreToSideCp(candEval.scoreType, candEval.scoreValue, currentTurn);
-                  deltaFromBest = candCp - bestCp;
-                  exceedsTol = Math.abs(deltaFromBest) > scoreToleranceCp && deltaFromBest < -15;
-                }
-                return (
-                  <button
-                    key={cand.uci}
-                    type="button"
-                    onMouseEnter={() => onHoverBookMove(cand)}
-                    onClick={() => onPlayBookMove(cand)}
-                    className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer group ${
-                      isTargetNext
-                        ? 'bg-[#2f291c] hover:bg-[#3a3222]'
-                        : 'hover:bg-[#2f2d29]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-baseline gap-2 min-w-0">
-                        <span
-                          className={`font-mono text-sm font-semibold ${
-                            isTargetNext ? 'text-[#ffd67a]' : 'text-[#ece9e2] group-hover:text-white'
-                          }`}
-                        >
-                          {cand.san}
-                        </span>
-                        <span className="text-[11px] text-[#9b968e] truncate">
-                          {isTargetNext
-                            ? `Target · ${cand.eco}`
-                            : `${cand.eco} · ${cand.openingName.split('—')[0].trim()}`}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {candEval && (
-                          <span
-                            className={`text-[10px] font-mono tabular-nums px-1 py-0.5 rounded-[2px] border ${
-                              exceedsTol
-                                ? 'bg-[#3d2320] border-[#753932] text-[#f29589]'
-                                : deltaFromBest !== null && deltaFromBest >= -15
-                                ? 'bg-[#1d3220] border-[#335e39] text-[#83d483]'
-                                : 'bg-[#24231f] border-[#423f39] text-[#d6d1c8]'
-                            }`}
-                            title={
-                              deltaFromBest !== null
-                                ? `${formatCpDelta(deltaFromBest)} ${t.vsBestLabel} (d${candEval.depth})`
-                                : `d${candEval.depth}`
-                            }
-                          >
-                            {formatScoreForDisplay(candEval.scoreType, candEval.scoreValue)}
-                          </span>
-                        )}
-                        <span className="text-[11px] font-mono tabular-nums text-[#9aa0a6]">
-                          {cand.weight}%
-                        </span>
-                      </div>
-                    </div>
+        <div className="flex-1 flex flex-col overflow-hidden">
+          {/* Sub-tab switcher inside Book */}
+          <div className="grid grid-cols-2 gap-1 p-1.5 bg-[#1b1a17] border-b border-[#34322e] shrink-0">
+            <button
+              type="button"
+              onClick={() => setBookSubTab('library')}
+              className={`py-1 px-2 rounded-[3px] text-[11px] font-medium transition-colors cursor-pointer truncate ${
+                bookSubTab === 'library'
+                  ? 'bg-[#332c1f] text-[#ffd67a] border border-[#7a5d26]/70'
+                  : 'text-[#969188] hover:text-[#e5e2dc]'
+              }`}
+            >
+              {t.bookSubTabLibrary} ({allOpeningAndGambitPresets.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setBookSubTab('moves')}
+              className={`py-1 px-2 rounded-[3px] text-[11px] font-medium transition-colors cursor-pointer truncate ${
+                bookSubTab === 'moves'
+                  ? 'bg-[#35332f] text-white border border-[#545048]'
+                  : 'text-[#969188] hover:text-[#e5e2dc]'
+              }`}
+            >
+              {t.bookSubTabMoves} ({bookInfo.candidates.length})
+            </button>
+          </div>
 
-                    {/* Minimal W/D/L distribution bar */}
-                    <div className="flex h-1.5 w-full rounded-[2px] overflow-hidden mt-1.5 bg-[#181715]">
-                      <div
-                        className="bg-[#e6e2da]"
-                        style={{ width: `${cand.whiteWin}%` }}
-                        title={t.whiteWinTooltip(cand.whiteWin)}
-                      />
-                      <div
-                        className="bg-[#7b7e84]"
-                        style={{ width: `${cand.draw}%` }}
-                        title={t.drawTooltip(cand.draw)}
-                      />
-                      <div
-                        className="bg-[#34322e]"
-                        style={{ width: `${cand.blackWin}%` }}
-                        title={t.blackWinTooltip(cand.blackWin)}
-                      />
-                    </div>
-
-                    <p className="text-[11px] text-[#99948c] mt-1.5 leading-snug">
-                      {cand.note}
-                    </p>
-                  </button>
-                );
-              })}
-            </>
-          ) : (
-            <div className="p-4 space-y-3">
-              <div className="flex items-start gap-2.5 text-[#a5a098]">
-                <BookOpen className="w-4 h-4 mt-0.5 shrink-0 text-[#88837b]" />
-                <div>
-                  <p className="text-xs font-medium text-[#d8d4cc]">
-                    {t.outOfTheoryTitle}
-                  </p>
-                  <p className="text-[11px] text-[#918c84] mt-1 leading-relaxed">
-                    {t.outOfTheoryDesc}
-                  </p>
+          {bookSubTab === 'library' ? (
+            <div className="flex-1 flex flex-col overflow-hidden">
+              <div className="p-2.5 border-b border-[#34322e] space-y-2 bg-[#1f1e1b] shrink-0">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#87827b] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={t.searchOpeningPlaceholder}
+                    className="w-full bg-[#171614] border border-[#3a3733] rounded-[3px] pl-8 pr-2.5 py-1.5 text-xs text-[#e5e2dc] placeholder:text-[#706c65] focus:outline-none focus:border-[#8c9198]"
+                  />
                 </div>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                {targetOpeningStatus?.status === 'deviated' && (
-                  <button
-                    type="button"
-                    onClick={onResetBoard}
-                    className="w-full py-2 px-3 rounded-[3px] bg-[#332b1c] hover:bg-[#413622] border border-[#614e2a] text-xs font-medium text-[#ffd67a] transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>{t.resetToBookStart}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => onChangeMode('strategy')}
-                  className="w-full py-2 px-3 rounded-[3px] bg-[#312f2b] hover:bg-[#3c3934] border border-[#44413b] text-xs font-medium text-[#e5e2dc] transition-colors cursor-pointer"
-                >
-                  {t.viewDynamicStrategy}
-                </button>
-              </div>
-            </div>
-          )}
 
-          {/* Always show a compact live strategic preview below book moves */}
-          {strategy.suggestions.length > 0 && (
-            <div className="p-3 bg-[#1e1d1a]">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] font-semibold text-[#c5c1b9] flex items-center gap-1.5 min-w-0 truncate">
-                  <Compass className="w-3.5 h-3.5 text-[#9aa0a6] shrink-0" />
-                  <span className="truncate">
-                    {t.posStrategyHint} ({strategy.analyzedSide === 'w' ? t.white : t.black})
+                <div className="flex items-center gap-1">
+                  <div className="flex flex-1 items-center gap-0.5 bg-[#171614] p-0.5 rounded-[3px] border border-[#32302b]">
+                    {(
+                      [
+                        { id: 'all', label: t.sideFilterAll },
+                        { id: 'white', label: t.white },
+                        { id: 'black', label: t.black },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setSideFilter(tab.id)}
+                        className={`flex-1 py-0.5 px-1.5 text-[10.5px] font-medium rounded-[2px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                          sideFilter === tab.id
+                            ? 'bg-[#3c3a36] text-white'
+                            : 'text-[#969188] hover:text-[#d8d4cc]'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="text-[10px] text-[#9b968e] whitespace-nowrap shrink-0 px-1">
+                    {t.bottomSideIndicator(playerSide === 'white' ? t.white : t.black)}
                   </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onChangeMode('strategy')}
-                  className="text-[11px] text-[#8ab4d8] hover:underline cursor-pointer"
-                >
-                  {t.details}
-                </button>
-              </div>
-              <div className="space-y-1.5" onMouseLeave={() => onHoverStrategy(null)}>
-                {strategy.suggestions.slice(0, 2).map((s) => {
-                  const isPinned = pinnedStrategy?.id === s.id;
-                  const isHovered = hoveredStrategyId === s.id;
-                  return (
+                </div>
+
+                <div className="flex items-center gap-0.5 flex-wrap">
+                  {(
+                    [
+                      { id: 'all', label: t.filterAll },
+                      { id: 'saved', label: `${t.filterSaved}(${bookmarkedIds.length})` },
+                      { id: 'gambit', label: t.filterGambit },
+                      { id: 'e4', label: 'e4' },
+                      { id: 'd4', label: 'd4' },
+                      { id: 'flank', label: t.filterFlank },
+                    ] as const
+                  ).map((tab) => (
                     <button
-                      key={s.id}
+                      key={tab.id}
                       type="button"
-                      onClick={() => onPinStrategy(isPinned ? null : s)}
-                      onMouseEnter={() => onHoverStrategy(s)}
-                      className={`w-full text-left px-2.5 py-2 rounded-[3px] border transition-colors cursor-pointer ${
-                        isPinned
-                          ? 'bg-[#332c1f] border-[#e0a838] text-[#fff2d1]'
-                          : isHovered
-                          ? 'bg-[#313235] border-[#8b9097] text-[#f2efe9]'
-                          : 'bg-[#262421] border-[#35332f] text-[#cfcbc3] hover:border-[#63666b]'
+                      onClick={() => setFamilyFilter(tab.id)}
+                      className={`flex-1 py-1 text-[10.5px] font-medium rounded-[3px] transition-colors cursor-pointer whitespace-nowrap px-1 ${
+                        familyFilter === tab.id
+                          ? tab.id === 'gambit'
+                            ? 'bg-[#45311c] text-[#ffd08a]'
+                            : 'bg-[#3c3a36] text-white'
+                          : 'text-[#969188] hover:text-[#d8d4cc]'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="text-xs font-medium leading-snug">{s.title}</span>
-                        {isPinned && <Pin className="w-3 h-3 text-[#e0a838] shrink-0" />}
-                      </div>
-                      <div className="text-[11px] text-[#959088] mt-0.5 leading-snug">
-                        {s.category} · {s.arrows.map((a) => a.label).filter(Boolean).join(', ')}
-                      </div>
+                      {tab.label}
                     </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto divide-y divide-[#2f2d29]">
+                {filteredBookPresets.map((preset) => {
+                  const isBookmarked = bookmarkedIds.includes(preset.id);
+                  const isTarget = targetOpeningStatus?.preset.id === preset.id;
+                  const isGambit = isPresetGambit(preset);
+
+                  return (
+                    <div
+                      key={preset.id}
+                      className={`px-3 py-2.5 transition-colors ${
+                        isTarget ? 'bg-[#2c261b]' : 'hover:bg-[#2f2d29]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onLoadOpening(preset)}
+                          className="text-left min-w-0 flex-1 cursor-pointer"
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                            <span className="text-xs font-semibold text-[#ece9e2] truncate">
+                              {preset.name}
+                            </span>
+                            {isGambit && (
+                              <span className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded-[2px] text-[9px] font-semibold bg-[#4a3119] text-[#f5b462] border border-[#6e4621] shrink-0">
+                                <Flame className="w-2.5 h-2.5" />
+                                <span>{t.gambitBadge}</span>
+                              </span>
+                            )}
+                            <span className="text-[10px] font-mono text-[#969188] shrink-0">
+                              {preset.eco} · {preset.side === 'white' ? t.white : t.black}
+                            </span>
+                          </div>
+                          <p className="text-[11px] font-mono text-[#8e9297] mt-0.5 truncate">
+                            {preset.moves
+                              .slice(0, 6)
+                              .map((m, i) => (i % 2 === 0 ? `${Math.floor(i / 2) + 1}.${m}` : m))
+                              .join(' ')}
+                          </p>
+                          <p className="text-[11px] text-[#9c978f] mt-1 leading-snug line-clamp-2">
+                            {lang === 'en' && preset.descriptionEn ? preset.descriptionEn : preset.description}
+                          </p>
+                        </button>
+
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onToggleBookmark(preset.id)}
+                            className={`p-1 rounded-[3px] transition-colors cursor-pointer ${
+                              isBookmarked
+                                ? 'text-[#e8b84f] hover:bg-[#3f3524]'
+                                : 'text-[#7f7b74] hover:text-[#d8d4cc] hover:bg-[#3a3733]'
+                            }`}
+                            title={isBookmarked ? t.removeBookmark : t.addBookmark}
+                            aria-label={isBookmarked ? t.removeBookmark : t.addBookmark}
+                          >
+                            {isBookmarked ? (
+                              <BookmarkCheck className="w-4 h-4" />
+                            ) : (
+                              <Bookmark className="w-4 h-4" />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onSelectTargetOpening(isTarget ? null : preset)}
+                            className={`px-1.5 py-0.5 rounded-[3px] text-[10px] font-medium border transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1 ${
+                              isTarget
+                                ? 'bg-[#e0a838]/25 border-[#e0a838]/80 text-[#ffd67a]'
+                                : 'border-[#3e3b36] text-[#9c978f] hover:text-white hover:border-[#6e6a62]'
+                            }`}
+                            title={t.pinOpeningTitle}
+                          >
+                            <Pin className="w-2.5 h-2.5" />
+                            <span>{isTarget ? t.pinnedBtn : t.pinBtn}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
                   );
                 })}
+                {filteredBookPresets.length === 0 && (
+                  <div className="p-4 text-center text-xs text-[#87827b]">
+                    {familyFilter === 'saved' ? t.emptySavedOpenings : t.emptyMatchingOpenings}
+                  </div>
+                )}
               </div>
+            </div>
+          ) : (
+            <div
+              className="flex-1 overflow-y-auto divide-y divide-[#302e2a]"
+              onMouseLeave={() => onHoverBookMove(null)}
+            >
+              {bookInfo.candidates.length > 0 ? (
+                <>
+                  <div className="px-3 py-1.5 bg-[#1b1a18] text-[11px] text-[#8f8a82] flex items-center justify-between">
+                    <span>{validatingBook ? t.validatingMoves : t.bookMovesHint}</span>
+                    <span>{t.wdlHeader}</span>
+                  </div>
+                  {bookInfo.candidates.map((cand, candIdx) => {
+                    const isTargetNext = targetOpeningStatus?.nextMove?.uci === cand.uci;
+                    const candEval = bookMoveEvals[cand.uci];
+                    let deltaFromBest: number | null = null;
+                    let exceedsTol = false;
+                    if (candEval && bestEngineLine) {
+                      const bestCp = scoreToSideCp(bestEngineLine.scoreType, bestEngineLine.scoreValue, currentTurn);
+                      const candCp = scoreToSideCp(candEval.scoreType, candEval.scoreValue, currentTurn);
+                      deltaFromBest = candCp - bestCp;
+                      exceedsTol = Math.abs(deltaFromBest) > scoreToleranceCp && deltaFromBest < -15;
+                    }
+                    return (
+                      <button
+                        key={cand.uci}
+                        type="button"
+                        onMouseEnter={() => onHoverBookMove(cand)}
+                        onClick={() => onPlayBookMove(cand)}
+                        className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer group ${
+                          isTargetNext
+                            ? 'bg-[#2f291c] hover:bg-[#3a3222]'
+                            : 'hover:bg-[#2f2d29]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-baseline gap-2 min-w-0">
+                            <span className="font-mono text-[10px] text-[#7c7872] shrink-0">
+                              #{candIdx + 1}
+                            </span>
+                            <span
+                              className={`font-mono text-sm font-semibold ${
+                                isTargetNext ? 'text-[#ffd67a]' : 'text-[#ece9e2] group-hover:text-white'
+                              }`}
+                            >
+                              {cand.san}
+                            </span>
+                            <span className="text-[11px] text-[#9b968e] truncate">
+                              {isTargetNext
+                                ? `Pin · ${cand.eco}`
+                                : `${cand.eco} · ${cand.openingName.split('—')[0].trim()}`}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {candEval && (
+                              <span
+                                className={`text-[10px] font-mono tabular-nums px-1 py-0.5 rounded-[2px] border ${
+                                  exceedsTol
+                                    ? 'bg-[#3d2320] border-[#753932] text-[#f29589]'
+                                    : deltaFromBest !== null && deltaFromBest >= -15
+                                    ? 'bg-[#1d3220] border-[#335e39] text-[#83d483]'
+                                    : 'bg-[#24231f] border-[#423f39] text-[#d6d1c8]'
+                                }`}
+                                title={
+                                  deltaFromBest !== null
+                                    ? `${formatCpDelta(deltaFromBest)} ${t.vsBestLabel} (d${candEval.depth})`
+                                    : `d${candEval.depth}`
+                                }
+                              >
+                                {formatScoreForDisplay(candEval.scoreType, candEval.scoreValue)}
+                              </span>
+                            )}
+                            <span className="text-[11px] font-mono tabular-nums text-[#9aa0a6]">
+                              {cand.weight}%
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Minimal W/D/L distribution bar */}
+                        <div className="flex h-1.5 w-full rounded-[2px] overflow-hidden mt-1.5 bg-[#181715]">
+                          <div
+                            className="bg-[#e6e2da]"
+                            style={{ width: `${cand.whiteWin}%` }}
+                            title={t.whiteWinTooltip(cand.whiteWin)}
+                          />
+                          <div
+                            className="bg-[#7b7e84]"
+                            style={{ width: `${cand.draw}%` }}
+                            title={t.drawTooltip(cand.draw)}
+                          />
+                          <div
+                            className="bg-[#34322e]"
+                            style={{ width: `${cand.blackWin}%` }}
+                            title={t.blackWinTooltip(cand.blackWin)}
+                          />
+                        </div>
+
+                        <p className="text-[11px] text-[#99948c] mt-1.5 leading-snug">
+                          {cand.note}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </>
+              ) : (
+                <div className="p-4 space-y-3">
+                  <div className="flex items-start gap-2.5 text-[#a5a098]">
+                    <BookOpen className="w-4 h-4 mt-0.5 shrink-0 text-[#88837b]" />
+                    <div>
+                      <p className="text-xs font-medium text-[#d8d4cc]">
+                        {t.outOfTheoryTitle}
+                      </p>
+                      <p className="text-[11px] text-[#918c84] mt-1 leading-relaxed">
+                        {t.outOfTheoryDesc}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    {targetOpeningStatus?.status === 'deviated' && (
+                      <button
+                        type="button"
+                        onClick={onResetBoard}
+                        className="w-full py-2 px-3 rounded-[3px] bg-[#332b1c] hover:bg-[#413622] border border-[#614e2a] text-xs font-medium text-[#ffd67a] transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>{t.resetToBookStart}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onChangeMode('strategy')}
+                      className="w-full py-2 px-3 rounded-[3px] bg-[#312f2b] hover:bg-[#3c3934] border border-[#44413b] text-xs font-medium text-[#e5e2dc] transition-colors cursor-pointer"
+                    >
+                      {t.viewDynamicStrategy}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Always show a compact live strategic preview below book moves */}
+              {strategy.suggestions.length > 0 && (
+                <div className="p-3 bg-[#1e1d1a]">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[11px] font-semibold text-[#c5c1b9] flex items-center gap-1.5 min-w-0 truncate">
+                      <Compass className="w-3.5 h-3.5 text-[#9aa0a6] shrink-0" />
+                      <span className="truncate">
+                        {t.posStrategyHint} ({strategy.analyzedSide === 'w' ? t.white : t.black})
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onChangeMode('strategy')}
+                      className="text-[11px] text-[#8ab4d8] hover:underline cursor-pointer"
+                    >
+                      {t.details}
+                    </button>
+                  </div>
+                  <div className="space-y-1.5" onMouseLeave={() => onHoverStrategy(null)}>
+                    {strategy.suggestions.slice(0, 2).map((s) => {
+                      const isPinned = pinnedStrategy?.id === s.id;
+                      const isHovered = hoveredStrategyId === s.id;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => onPinStrategy(isPinned ? null : s)}
+                          onMouseEnter={() => onHoverStrategy(s)}
+                          className={`w-full text-left px-2.5 py-2 rounded-[3px] border transition-colors cursor-pointer ${
+                            isPinned
+                              ? 'bg-[#332c1f] border-[#e0a838] text-[#fff2d1]'
+                              : isHovered
+                              ? 'bg-[#313235] border-[#8b9097] text-[#f2efe9]'
+                              : 'bg-[#262421] border-[#35332f] text-[#cfcbc3] hover:border-[#63666b]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-xs font-medium leading-snug">{s.title}</span>
+                            {isPinned && <Pin className="w-3 h-3 text-[#e0a838] shrink-0" />}
+                          </div>
+                          <div className="text-[11px] text-[#959088] mt-0.5 leading-snug">
+                            {s.category} · {s.arrows.map((a) => a.label).filter(Boolean).join(', ')}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1290,18 +1518,114 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
         </div>
       )}
 
-      {/* TAB 3: Searchable Opening Repertoire Selector with Bookmarks & Target Pattern */}
+      {/* TAB 1: Live Trap Radar + Trap Library */}
       {mode === 'repertoire' && (
         <div className="flex-1 flex flex-col overflow-hidden">
-          <div className="p-2.5 border-b border-[#34322e] space-y-2 bg-[#1f1e1b]">
+          {/* Live Automatic Trap Radar Card (when no trap is manually pinned) */}
+          {!targetOpeningStatus && (
+            <div className="px-3 py-2 border-b border-[#3d3422] bg-[#211d15] space-y-1.5 shrink-0 max-h-[210px] overflow-y-auto">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-[#ffd67a] flex items-center gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-[#f5b027] shrink-0" />
+                  <span>{t.trapRadarTitle}</span>
+                </span>
+                <span className="text-[9.5px] font-mono px-1.5 py-0.2 rounded-[2px] bg-[#362c18] border border-[#6e5626] text-[#f5cf76]">
+                  {t.trapRadarAutoTag} · {playerSide === 'white' ? t.white : t.black}
+                </span>
+              </div>
+
+              {!showTrapArrows ? (
+                <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[3px] bg-[#191713] border border-[#342f26] text-[10.5px] text-[#a59f96]">
+                  <span className="leading-snug">{t.trapRadarOffNotice}</span>
+                  <button
+                    type="button"
+                    onClick={onToggleTrapArrows}
+                    className="px-2 py-0.5 rounded-[2px] bg-[#e0a838]/20 border border-[#e0a838]/70 text-[#ffd67a] text-[10px] font-semibold shrink-0 cursor-pointer hover:bg-[#e0a838]/30"
+                  >
+                    {t.toggleTrap} ON
+                  </button>
+                </div>
+              ) : trapRadar && trapRadar.candidates.length > 0 ? (
+                <div className="space-y-1.5">
+                  {trapRadar.candidates.slice(0, 4).map((cand) => {
+                    const tierBadge =
+                      cand.likelihoodTier === 'ready'
+                        ? 'bg-[#3d2a0f] border-[#f5b027] text-[#ffe29a]'
+                        : cand.likelihoodTier === 'high'
+                        ? 'bg-[#2e2715] border-[#b5872a] text-[#ffd67a]'
+                        : cand.likelihoodTier === 'medium'
+                        ? 'bg-[#262118] border-[#6b5530] text-[#e6c483]'
+                        : 'bg-[#211d18] border-[#4d4234] text-[#b5aa99]';
+                    const soundColor =
+                      cand.analysis.soundness === 'winning' || cand.analysis.soundness === 'sound'
+                        ? 'text-[#83dc8d]'
+                        : cand.analysis.soundness === 'risky'
+                        ? 'text-[#f29589]'
+                        : 'text-[#ffd67a]';
+                    return (
+                      <div
+                        key={cand.preset.id}
+                        className="px-2 py-1.5 rounded-[3px] bg-[#181612] border border-[#362f22] space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-[11px] font-semibold text-[#f2ece1] truncate">
+                            {cand.preset.name.split('(')[0].trim()}
+                          </span>
+                          <span className={`px-1.5 py-0.2 rounded-[2px] border text-[9.5px] font-mono font-semibold shrink-0 ${tierBadge}`}>
+                            {cand.likelihoodPct}% · {cand.likelihoodLabel}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-[10px]">
+                          <div className="flex items-center gap-1.5 min-w-0 truncate">
+                            <span className={`font-medium ${soundColor}`}>
+                              {cand.analysis.soundnessLabel}
+                            </span>
+                            {cand.baitHint && (
+                              <>
+                                <span className="text-[#595246]">·</span>
+                                <span className="text-[#cbb58b] truncate">{cand.baitHint}</span>
+                              </>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {cand.analysis.recommendedPlayUci && cand.analysis.recommendedPlaySan && (
+                              <button
+                                type="button"
+                                onClick={() => onPlayUci(cand.analysis.recommendedPlayUci!)}
+                                className="px-1.5 py-0.5 rounded-[2px] bg-[#b87d14] hover:bg-[#d18f19] text-[#14120f] font-mono font-semibold cursor-pointer"
+                              >
+                                {cand.analysis.recommendedPlaySan}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onSelectTargetOpening(cand.preset)}
+                              className="px-1.5 py-0.5 rounded-[2px] border border-[#594b30] text-[#ffd67a] hover:bg-[#332b1c] cursor-pointer"
+                            >
+                              {t.trapRadarPinBtn}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-[10.5px] text-[#9b9384] leading-snug">{t.trapRadarEmpty}</p>
+              )}
+            </div>
+          )}
+
+          {/* Trap Library Search & Filters */}
+          <div className="p-2.5 border-b border-[#34322e] space-y-2 bg-[#1f1e1b] shrink-0">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-[#87827b] absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                value={trapQuery}
+                onChange={(e) => setTrapQuery(e.target.value)}
                 placeholder={t.searchOpeningPlaceholder}
-                className="w-full bg-[#171614] border border-[#3a3733] rounded-[3px] pl-8 pr-2.5 py-1.5 text-xs text-[#e5e2dc] placeholder:text-[#706c65] focus:outline-none focus:border-[#8c9198]"
+                className="w-full bg-[#171614] border border-[#3a3733] rounded-[3px] pl-8 pr-2.5 py-1.5 text-xs text-[#e5e2dc] placeholder:text-[#706c65] focus:outline-none focus:border-[#e0a838]"
               />
             </div>
 
@@ -1317,9 +1641,9 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setSideFilter(tab.id)}
+                    onClick={() => setTrapSideFilter(tab.id)}
                     className={`flex-1 py-0.5 px-1.5 text-[10.5px] font-medium rounded-[2px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                      sideFilter === tab.id
+                      trapSideFilter === tab.id
                         ? 'bg-[#3c3a36] text-white'
                         : 'text-[#969188] hover:text-[#d8d4cc]'
                     }`}
@@ -1338,23 +1662,18 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
                 [
                   { id: 'all', label: t.filterAll },
                   { id: 'saved', label: `${t.filterSaved}(${bookmarkedIds.length})` },
-                  { id: 'gambit', label: t.filterGambit },
-                  { id: 'trap', label: t.filterTrap },
-                  { id: 'd4', label: 'd4' },
-                  { id: 'flank', label: t.filterFlank },
+                  { id: 1, label: t.trapLevel1 },
+                  { id: 2, label: t.trapLevel2 },
+                  { id: 3, label: t.trapLevel3 },
                 ] as const
               ).map((tab) => (
                 <button
-                  key={tab.id}
+                  key={String(tab.id)}
                   type="button"
-                  onClick={() => setFamilyFilter(tab.id)}
-                  className={`flex-1 py-1 text-[10.5px] font-medium rounded-[3px] transition-colors cursor-pointer whitespace-nowrap px-1 ${
-                    familyFilter === tab.id
-                      ? tab.id === 'trap'
-                        ? 'bg-[#453118] text-[#ffd67a] border border-[#8f6626]/60'
-                        : tab.id === 'gambit'
-                        ? 'bg-[#45311c] text-[#ffd08a]'
-                        : 'bg-[#3c3a36] text-white'
+                  onClick={() => setTrapLevelFilter(tab.id)}
+                  className={`flex-1 py-1 text-[10px] font-medium rounded-[3px] transition-colors cursor-pointer whitespace-nowrap px-1 ${
+                    trapLevelFilter === tab.id
+                      ? 'bg-[#453118] text-[#ffd67a] border border-[#8f6626]/60'
                       : 'text-[#969188] hover:text-[#d8d4cc]'
                   }`}
                 >
@@ -1365,10 +1684,10 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y divide-[#2f2d29]">
-            {filteredPresets.map((preset) => {
+            {filteredTrapPresets.map((preset) => {
               const isBookmarked = bookmarkedIds.includes(preset.id);
               const isTarget = targetOpeningStatus?.preset.id === preset.id;
-              const trapLevelMeta = preset.isTrap ? getTrapLevelMeta(preset.trapLevel, t) : null;
+              const trapLevelMeta = getTrapLevelMeta(preset.trapLevel, t);
 
               return (
                 <div
@@ -1380,29 +1699,19 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
                   <div className="flex items-start justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => {
-                        onLoadOpening(preset);
-                      }}
+                      onClick={() => onLoadOpening(preset)}
                       className="text-left min-w-0 flex-1 cursor-pointer"
                     >
                       <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                         <span className="text-xs font-semibold text-[#ece9e2] truncate">
                           {preset.name}
                         </span>
-                        {trapLevelMeta && (
-                          <span
-                            className={`inline-flex items-center gap-0.5 px-1 py-0.2 rounded-[2px] text-[9px] font-semibold border shrink-0 ${trapLevelMeta.badgeClass}`}
-                          >
-                            <Zap className="w-2.5 h-2.5" />
-                            <span>{trapLevelMeta.label}</span>
-                          </span>
-                        )}
-                        {!preset.isTrap && isPresetGambit(preset) && (
-                          <span className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded-[2px] text-[9px] font-semibold bg-[#4a3119] text-[#f5b462] border border-[#6e4621] shrink-0">
-                            <Flame className="w-2.5 h-2.5" />
-                            <span>{t.gambitBadge}</span>
-                          </span>
-                        )}
+                        <span
+                          className={`inline-flex items-center gap-0.5 px-1 py-0.2 rounded-[2px] text-[9px] font-semibold border shrink-0 ${trapLevelMeta.badgeClass}`}
+                        >
+                          <Zap className="w-2.5 h-2.5" />
+                          <span>{trapLevelMeta.label}</span>
+                        </span>
                         <span className="text-[10px] font-mono text-[#969188] shrink-0">
                           {preset.eco} · {preset.side === 'white' ? t.white : t.black}
                         </span>
@@ -1447,25 +1756,17 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
                         }`}
                         title={t.targetBtnTitle}
                       >
-                        <Eye className="w-2.5 h-2.5" />
-                        <span>
-                          {preset.isTrap
-                            ? isTarget
-                              ? t.activeVisionBtn
-                              : t.activateVisionBtn
-                            : isTarget
-                            ? t.targetBtnActive
-                            : t.targetBtn}
-                        </span>
+                        <Pin className="w-2.5 h-2.5" />
+                        <span>{isTarget ? t.activeVisionBtn : t.activateVisionBtn}</span>
                       </button>
                     </div>
                   </div>
                 </div>
               );
             })}
-            {filteredPresets.length === 0 && (
+            {filteredTrapPresets.length === 0 && (
               <div className="p-4 text-center text-xs text-[#87827b]">
-                {familyFilter === 'saved' ? t.emptySavedOpenings : t.emptyMatchingOpenings}
+                {trapLevelFilter === 'saved' ? t.emptySavedOpenings : t.emptyMatchingOpenings}
               </div>
             )}
           </div>

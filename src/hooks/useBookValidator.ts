@@ -48,7 +48,7 @@ export function useBookValidator({
     const unique = Array.from(new Set(candidateUcis)).filter(
       (uci) => uci && uci.length >= 4 && !mainCoveredSet.has(uci)
     );
-    return unique.slice(0, 6).join(',');
+    return unique.slice(0, 10).join(',');
   }, [candidateUcis, enabled, mainCoveredSet]);
 
   const dispatchNextRef = useRef<() => void>(() => {});

@@ -245,27 +245,270 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     });
   }, [arrows]);
 
-  const findClickedArrow = (clientX: number, clientY: number): BoardArrow | null => {
-    if (!onArrowClick) return null;
-    const pt = getBoardCoordFromPoint(clientX, clientY);
-    if (!pt) return null;
-    for (let i = sortedArrows.length - 1; i >= 0; i--) {
-      const arrow = sortedArrows[i];
-      if (arrow.gpsMultipv === undefined && !arrow.goalText) continue;
+  const curvedArrows = useMemo(() => {
+    interface ArrowMeta {
+      idx: number;
+      start: { x: number; y: number };
+      end: { x: number; y: number };
+      len: number;
+      cx: number;
+      cy: number;
+      canonPerpX: number;
+      canonPerpY: number;
+      lineDist: number;
+      minT: number;
+      maxT: number;
+    }
+
+    const metas: Array<ArrowMeta | null> = sortedArrows.map((arrow, idx) => {
       const start = squareToCoord(arrow.from, orientation);
       const end = squareToCoord(arrow.to, orientation);
       const dx = end.x - start.x;
       const dy = end.y - start.y;
       const len = Math.hypot(dx, dy);
-      if (len < 0.1) continue;
+      if (len < 0.1) return null;
       const ux = dx / len;
       const uy = dy / len;
-      const sx = start.x + ux * 0.28;
-      const sy = start.y + uy * 0.28;
-      const ex = end.x - ux * 0.12;
-      const ey = end.y - uy * 0.12;
-      if (distanceToSegment(pt.x, pt.y, sx, sy, ex, ey) <= 0.16) {
-        return arrow;
+      const flip = Math.abs(ux) > 1e-4 ? ux < 0 : uy < 0;
+      const cx = flip ? -ux : ux;
+      const cy = flip ? -uy : uy;
+      const canonPerpX = -cy;
+      const canonPerpY = cx;
+      const lineDist = start.x * canonPerpX + start.y * canonPerpY;
+      const t1 = start.x * cx + start.y * cy;
+      const t2 = end.x * cx + end.y * cy;
+      return {
+        idx,
+        start,
+        end,
+        len,
+        cx,
+        cy,
+        canonPerpX,
+        canonPerpY,
+        lineDist,
+        minT: Math.min(t1, t2),
+        maxT: Math.max(t1, t2),
+      };
+    });
+
+    const n = sortedArrows.length;
+    const visited = new Array<boolean>(n).fill(false);
+    const offsets = new Array<number>(n).fill(0);
+    const perps = sortedArrows.map((_, i) => ({
+      x: metas[i]?.canonPerpX ?? 0,
+      y: metas[i]?.canonPerpY ?? 1,
+    }));
+
+    const overlaps = (a: ArrowMeta, b: ArrowMeta) =>
+      Math.abs(a.cx - b.cx) < 0.025 &&
+      Math.abs(a.cy - b.cy) < 0.025 &&
+      Math.abs(a.lineDist - b.lineDist) < 0.08 &&
+      Math.min(a.maxT, b.maxT) - Math.max(a.minT, b.minT) > 0.35;
+
+    for (let i = 0; i < n; i++) {
+      if (visited[i] || !metas[i]) continue;
+      const component: number[] = [i];
+      visited[i] = true;
+      for (let q = 0; q < component.length; q++) {
+        const cur = metas[component[q]]!;
+        for (let j = 0; j < n; j++) {
+          if (visited[j] || !metas[j]) continue;
+          if (overlaps(cur, metas[j]!)) {
+            visited[j] = true;
+            component.push(j);
+          }
+        }
+      }
+
+      if (component.length >= 2) {
+        component.sort((a, b) => a - b);
+        const k = component.length;
+        const refMeta = metas[component[0]]!;
+        for (let r = 0; r < k; r++) {
+          const arrowIdx = component[r];
+          const arrowLen = metas[arrowIdx]!.len;
+          let rawOffset: number;
+          if (k === 2) {
+            rawOffset = r === 0 ? -0.25 : 0.25;
+          } else if (k === 3) {
+            rawOffset = r === 0 ? -0.32 : r === 1 ? 0 : 0.32;
+          } else if (k === 4) {
+            rawOffset = [-0.42, -0.15, 0.15, 0.42][r];
+          } else {
+            rawOffset = (r - (k - 1) / 2) * 0.25;
+          }
+          offsets[arrowIdx] = arrowLen < 1.35 ? rawOffset * 0.82 : rawOffset;
+          perps[arrowIdx] = { x: refMeta.canonPerpX, y: refMeta.canonPerpY };
+        }
+      }
+    }
+
+    return sortedArrows.map((arrow, i) => ({
+      arrow,
+      curveOffset: offsets[i],
+      canonPerpX: perps[i].x,
+      canonPerpY: perps[i].y,
+    }));
+  }, [orientation, sortedArrows]);
+
+  const getArrowGeometry = (
+    arrow: BoardArrow,
+    curveOffset = 0,
+    canonPerpX = 0,
+    canonPerpY = 1
+  ) => {
+    const start = squareToCoord(arrow.from, orientation);
+    const end = squareToCoord(arrow.to, orientation);
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 0.1) return null;
+
+    const ux = dx / len;
+    const uy = dy / len;
+    const strokeWidth = arrow.width ?? 0.105;
+    const headLength = Math.max(0.24, strokeWidth * 2.35);
+    const headWidth = Math.max(0.26, strokeWidth * 2.55);
+    const startOffset = 0.24;
+    const endOffset = 0.1;
+    const isCurved = Math.abs(curveOffset) >= 0.005;
+
+    let sx: number;
+    let sy: number;
+    let ex: number;
+    let ey: number;
+    let lineEndX: number;
+    let lineEndY: number;
+    let tipPerpX: number;
+    let tipPerpY: number;
+    let scx = 0;
+    let scy = 0;
+    let badgeX: number;
+    let badgeY: number;
+
+    if (!isCurved) {
+      sx = start.x + ux * startOffset;
+      sy = start.y + uy * startOffset;
+      ex = end.x - ux * endOffset;
+      ey = end.y - uy * endOffset;
+      lineEndX = ex - ux * (headLength * 0.78);
+      lineEndY = ey - uy * (headLength * 0.78);
+      tipPerpX = -uy;
+      tipPerpY = ux;
+      badgeX = sx + (lineEndX - sx) * 0.5;
+      badgeY = sy + (lineEndY - sy) * 0.5;
+    } else {
+      const midX = (start.x + end.x) / 2;
+      const midY = (start.y + end.y) / 2;
+      const ctrlX = midX + canonPerpX * (curveOffset * 2);
+      const ctrlY = midY + canonPerpY * (curveOffset * 2);
+
+      const d0x = ctrlX - start.x;
+      const d0y = ctrlY - start.y;
+      const d0Len = Math.hypot(d0x, d0y) || 1;
+      const u0x = d0x / d0Len;
+      const u0y = d0y / d0Len;
+
+      const d1x = end.x - ctrlX;
+      const d1y = end.y - ctrlY;
+      const d1Len = Math.hypot(d1x, d1y) || 1;
+      const u1x = d1x / d1Len;
+      const u1y = d1y / d1Len;
+
+      sx = start.x + u0x * startOffset;
+      sy = start.y + u0y * startOffset;
+      ex = end.x - u1x * endOffset;
+      ey = end.y - u1y * endOffset;
+      lineEndX = ex - u1x * (headLength * 0.78);
+      lineEndY = ey - u1y * (headLength * 0.78);
+      tipPerpX = -u1y;
+      tipPerpY = u1x;
+
+      const peakX = midX + canonPerpX * curveOffset;
+      const peakY = midY + canonPerpY * curveOffset;
+      scx = 2 * peakX - 0.5 * (sx + lineEndX);
+      scy = 2 * peakY - 0.5 * (sy + lineEndY);
+      badgeX = peakX;
+      badgeY = peakY;
+    }
+
+    const p1x = ex;
+    const p1y = ey;
+    const p2x = lineEndX + tipPerpX * (headWidth / 2);
+    const p2y = lineEndY + tipPerpY * (headWidth / 2);
+    const p3x = lineEndX - tipPerpX * (headWidth / 2);
+    const p3y = lineEndY - tipPerpY * (headWidth / 2);
+
+    return {
+      start,
+      end,
+      ux,
+      uy,
+      strokeWidth,
+      isCurved,
+      sx,
+      sy,
+      ex,
+      ey,
+      lineEndX,
+      lineEndY,
+      scx,
+      scy,
+      badgeX,
+      badgeY,
+      p1x,
+      p1y,
+      p2x,
+      p2y,
+      p3x,
+      p3y,
+    };
+  };
+
+  const findClickedArrow = (clientX: number, clientY: number): BoardArrow | null => {
+    if (!onArrowClick) return null;
+    const pt = getBoardCoordFromPoint(clientX, clientY);
+    if (!pt) return null;
+    for (let i = curvedArrows.length - 1; i >= 0; i--) {
+      const { arrow, curveOffset, canonPerpX, canonPerpY } = curvedArrows[i];
+      if (arrow.gpsMultipv === undefined && !arrow.goalText) continue;
+      const geom = getArrowGeometry(arrow, curveOffset, canonPerpX, canonPerpY);
+      if (!geom) continue;
+      const threshold = Math.max(0.22, geom.strokeWidth + 0.12);
+
+      if (!geom.isCurved) {
+        const hitStartX = geom.start.x + geom.ux * 0.1;
+        const hitStartY = geom.start.y + geom.uy * 0.1;
+        if (distanceToSegment(pt.x, pt.y, hitStartX, hitStartY, geom.ex, geom.ey) <= threshold) {
+          return arrow;
+        }
+      } else {
+        const tailX = geom.start.x + (geom.sx - geom.start.x) * 0.4;
+        const tailY = geom.start.y + (geom.sy - geom.start.y) * 0.4;
+        if (distanceToSegment(pt.x, pt.y, tailX, tailY, geom.sx, geom.sy) <= threshold) {
+          return arrow;
+        }
+        let prevX = geom.sx;
+        let prevY = geom.sy;
+        const segments = 10;
+        for (let s = 1; s <= segments; s++) {
+          const t = s / segments;
+          const mt = 1 - t;
+          const nx = mt * mt * geom.sx + 2 * mt * t * geom.scx + t * t * geom.lineEndX;
+          const ny = mt * mt * geom.sy + 2 * mt * t * geom.scy + t * t * geom.lineEndY;
+          if (distanceToSegment(pt.x, pt.y, prevX, prevY, nx, ny) <= threshold) {
+            return arrow;
+          }
+          prevX = nx;
+          prevY = ny;
+        }
+        if (
+          distanceToSegment(pt.x, pt.y, geom.lineEndX, geom.lineEndY, geom.ex, geom.ey) <=
+          threshold
+        ) {
+          return arrow;
+        }
       }
     }
     return null;
@@ -458,52 +701,54 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const topIsBlack = orientation === 'white';
   const whiteHeightPct = evalData.percent;
 
-  // Render SVG arrow helper with clean shortened shaft & crisp arrowhead
-  const renderArrow = (arrow: BoardArrow, key: string) => {
-    const start = squareToCoord(arrow.from, orientation);
-    const end = squareToCoord(arrow.to, orientation);
-    const dx = end.x - start.x;
-    const dy = end.y - start.y;
-    const len = Math.hypot(dx, dy);
-    if (len < 0.1) return null;
+  // Render SVG arrow helper with clean shortened shaft (straight or curved) & crisp arrowhead
+  const renderArrow = (
+    arrow: BoardArrow,
+    key: string,
+    curveOffset = 0,
+    canonPerpX = 0,
+    canonPerpY = 1
+  ) => {
+    const geom = getArrowGeometry(arrow, curveOffset, canonPerpX, canonPerpY);
+    if (!geom) return null;
 
-    const ux = dx / len;
-    const uy = dy / len;
-
-    const strokeWidth = arrow.width ?? 0.105;
-    const headLength = Math.max(0.24, strokeWidth * 2.35);
-    const headWidth = Math.max(0.26, strokeWidth * 2.55);
-    const startOffset = 0.24;
-    const endOffset = 0.1;
-
-    const sx = start.x + ux * startOffset;
-    const sy = start.y + uy * startOffset;
-    const ex = end.x - ux * endOffset;
-    const ey = end.y - uy * endOffset;
-    const lineEndX = ex - ux * (headLength * 0.78);
-    const lineEndY = ey - uy * (headLength * 0.78);
-
-    const perpX = -uy;
-    const perpY = ux;
-
-    const p1x = ex;
-    const p1y = ey;
-    const p2x = lineEndX + perpX * (headWidth / 2);
-    const p2y = lineEndY + perpY * (headWidth / 2);
-    const p3x = lineEndX - perpX * (headWidth / 2);
-    const p3y = lineEndY - perpY * (headWidth / 2);
+    const {
+      strokeWidth,
+      isCurved,
+      sx,
+      sy,
+      lineEndX,
+      lineEndY,
+      scx,
+      scy,
+      badgeX,
+      badgeY,
+      p1x,
+      p1y,
+      p2x,
+      p2y,
+      p3x,
+      p3y,
+    } = geom;
 
     const opacity = arrow.opacity ?? 0.85;
     const outlinePad = Math.max(0.02, Math.min(0.03, strokeWidth * 0.24));
-    const outlineColor = '#141311';
+    const isBlackArrow =
+      arrow.color.toLowerCase() === '#171614' ||
+      arrow.color.toLowerCase() === '#111111' ||
+      arrow.color.toLowerCase() === '#000000';
+    const outlineColor = isBlackArrow ? '#ece8df' : '#141311';
     const dashArray = arrow.dashed
       ? `0.14 ${(strokeWidth + outlinePad * 2 + 0.085).toFixed(3)}`
       : undefined;
+    const isTrapTextLabel = Boolean(arrow.label && /^trap\b/i.test(arrow.label));
     const isCompactNumberLabel = Boolean(
-      arrow.label && (arrow.layer === 'vision' || /^(?:#?\d+|v\d+!?)$/i.test(arrow.label))
+      arrow.label &&
+        (arrow.layer === 'vision' ||
+          arrow.layer === 'book' ||
+          isTrapTextLabel ||
+          /^(?:#?\d+|v\d+!?)$/i.test(arrow.label))
     );
-    const badgeX = sx + (lineEndX - sx) * 0.5;
-    const badgeY = sy + (lineEndY - sy) * 0.5;
     const labelWidth = arrow.label ? Math.max(0.56, arrow.label.length * 0.125 + 0.18) : 0.56;
     const tipFillColor =
       arrow.color === '#e09648' || arrow.color === '#d98236' || arrow.color === '#d98a36'
@@ -511,21 +756,33 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         : arrow.layer === 'vision'
         ? '#fff2bd'
         : '#ffffff';
+    const curvePathD = isCurved ? `M ${sx} ${sy} Q ${scx} ${scy} ${lineEndX} ${lineEndY}` : '';
 
     return (
       <g key={key} style={{ pointerEvents: 'none' }}>
         <g opacity={opacity} style={{ pointerEvents: 'none' }}>
-          {/* Unified dark outline pass (shaft + arrowhead) */}
-          <line
-            x1={sx}
-            y1={sy}
-            x2={lineEndX}
-            y2={lineEndY}
-            stroke={outlineColor}
-            strokeWidth={strokeWidth + outlinePad * 2}
-            strokeLinecap="round"
-            strokeDasharray={dashArray}
-          />
+          {/* Unified contrast outline pass (shaft + arrowhead) */}
+          {isCurved ? (
+            <path
+              d={curvePathD}
+              fill="none"
+              stroke={outlineColor}
+              strokeWidth={strokeWidth + outlinePad * 2}
+              strokeLinecap="round"
+              strokeDasharray={dashArray}
+            />
+          ) : (
+            <line
+              x1={sx}
+              y1={sy}
+              x2={lineEndX}
+              y2={lineEndY}
+              stroke={outlineColor}
+              strokeWidth={strokeWidth + outlinePad * 2}
+              strokeLinecap="round"
+              strokeDasharray={dashArray}
+            />
+          )}
           <polygon
             points={`${p1x},${p1y} ${p2x},${p2y} ${p3x},${p3y}`}
             fill={outlineColor}
@@ -534,16 +791,27 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             strokeLinejoin="round"
           />
           {/* Inner colored fill pass */}
-          <line
-            x1={sx}
-            y1={sy}
-            x2={lineEndX}
-            y2={lineEndY}
-            stroke={arrow.color}
-            strokeWidth={strokeWidth}
-            strokeLinecap="round"
-            strokeDasharray={dashArray}
-          />
+          {isCurved ? (
+            <path
+              d={curvePathD}
+              fill="none"
+              stroke={arrow.color}
+              strokeWidth={strokeWidth}
+              strokeLinecap="round"
+              strokeDasharray={dashArray}
+            />
+          ) : (
+            <line
+              x1={sx}
+              y1={sy}
+              x2={lineEndX}
+              y2={lineEndY}
+              stroke={arrow.color}
+              strokeWidth={strokeWidth}
+              strokeLinecap="round"
+              strokeDasharray={dashArray}
+            />
+          )}
           <polygon points={`${p1x},${p1y} ${p2x},${p2y} ${p3x},${p3y}`} fill={arrow.color} />
         </g>
         {arrow.label && isCompactNumberLabel && (
@@ -552,12 +820,18 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             y={badgeY}
             textAnchor="middle"
             dominantBaseline="central"
-            fontSize={arrow.label.startsWith('#') || arrow.layer === 'vision' ? 0.215 : 0.2}
+            fontSize={
+              isTrapTextLabel
+                ? 0.165
+                : arrow.label.startsWith('#') || arrow.layer === 'vision' || arrow.layer === 'book'
+                ? 0.215
+                : 0.2
+            }
             fontWeight={800}
             fontFamily="'JetBrains Mono', monospace"
             fill={tipFillColor}
             stroke="#141311"
-            strokeWidth={0.068}
+            strokeWidth={isTrapTextLabel ? 0.058 : 0.068}
             strokeLinejoin="round"
             style={{ paintOrder: 'stroke', pointerEvents: 'none' }}
           >
@@ -795,8 +1069,14 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             className="absolute inset-0 w-full h-full pointer-events-none z-30"
             aria-hidden="true"
           >
-            {sortedArrows.map((arrow, idx) =>
-              renderArrow(arrow, `${arrow.layer}-${arrow.from}-${arrow.to}-${idx}`)
+            {curvedArrows.map(({ arrow, curveOffset, canonPerpX, canonPerpY }, idx) =>
+              renderArrow(
+                arrow,
+                `${arrow.layer}-${arrow.from}-${arrow.to}-${idx}`,
+                curveOffset,
+                canonPerpX,
+                canonPerpY
+              )
             )}
             {rightDragStart &&
               rightDragCurrent &&

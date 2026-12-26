@@ -6,6 +6,7 @@ import { EnginePanel } from './components/EnginePanel';
 import { OpeningPanel, type TargetOpeningStatus } from './components/OpeningPanel';
 import {
   AnalysisStatsBar,
+  BoardArrowToggleBar,
   BoardNavBar,
   MoveListPanel,
   MoveStrip,
@@ -44,7 +45,11 @@ import {
   isPresetGambit,
   pickObjectiveAlignedEngineLine,
 } from './utils/gambitEvaluator';
-import { analyzeActiveTrap } from './utils/trapAnalyzer';
+import {
+  analyzeActiveTrap,
+  getMatchedTrapCandidateUcis,
+  scanTrapLibrary,
+} from './utils/trapAnalyzer';
 import { playChessSound } from './utils/audio';
 import {
   CLASSIFICATION_LABELS,
@@ -78,6 +83,7 @@ interface StoredPrefs {
   showEngineArrows: boolean;
   showStrategyArrows: boolean;
   showThreatArrows: boolean;
+  showTrapArrows: boolean;
   multiPv: number;
   targetDepth: number;
   engineStepPct: number;
@@ -97,6 +103,7 @@ function loadPrefs(): StoredPrefs {
     showEngineArrows: true,
     showStrategyArrows: false,
     showThreatArrows: true,
+    showTrapArrows: true,
     multiPv: 3,
     targetDepth: 18,
     engineStepPct: 70,
@@ -114,6 +121,8 @@ function loadPrefs(): StoredPrefs {
       ...parsed,
       language: parsed.language === 'id' ? 'id' : 'en',
       evalBarPosition: parsed.evalBarPosition === 'left' ? 'left' : 'right',
+      showTrapArrows:
+        typeof parsed.showTrapArrows === 'boolean' ? parsed.showTrapArrows : true,
       engineStepPct:
         typeof parsed.engineStepPct === 'number' &&
         parsed.engineStepPct >= 10 &&
@@ -314,6 +323,7 @@ export function App() {
   const [showEngineArrows, setShowEngineArrows] = useState<boolean>(initialPrefs.showEngineArrows);
   const [showStrategyArrows, setShowStrategyArrows] = useState<boolean>(initialPrefs.showStrategyArrows);
   const [showThreatArrows, setShowThreatArrows] = useState<boolean>(initialPrefs.showThreatArrows);
+  const [showTrapArrows, setShowTrapArrows] = useState<boolean>(initialPrefs.showTrapArrows);
   const [pgnModalOpen, setPgnModalOpen] = useState<boolean>(false);
   const [donateModalOpen, setDonateModalOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
@@ -365,6 +375,7 @@ export function App() {
         showEngineArrows,
         showStrategyArrows,
         showThreatArrows,
+        showTrapArrows,
         multiPv,
         targetDepth,
         engineStepPct,
@@ -386,6 +397,7 @@ export function App() {
     showEngineArrows,
     showStrategyArrows,
     showThreatArrows,
+    showTrapArrows,
     multiPv,
     targetDepth,
     engineStepPct,
@@ -551,17 +563,21 @@ export function App() {
     ? engineState.lines[0] ?? (engineState.analyzing ? lastEvalLineRef.current : null)
     : null;
 
-  // Validate target opening move + visible book candidates via Stockfish searchmoves when absent from MultiPV
+  // Validate target opening move + book candidates + matched trap moves via Stockfish searchmoves
   const validatorCandidates = useMemo(() => {
     const ucis: string[] = [];
     if (targetOpeningStatus?.status === 'on-track' && targetOpeningStatus.nextMove?.uci) {
       ucis.push(targetOpeningStatus.nextMove.uci);
     }
+    if (showTrapArrows && !targetOpeningStatus) {
+      const trapUcis = getMatchedTrapCandidateUcis(currentFen, orientation).slice(0, 4);
+      ucis.push(...trapUcis);
+    }
     for (const c of bookInfo.candidates.slice(0, 5)) {
       ucis.push(c.uci);
     }
-    return ucis;
-  }, [bookInfo.candidates, targetOpeningStatus]);
+    return Array.from(new Set(ucis));
+  }, [bookInfo.candidates, currentFen, orientation, showTrapArrows, targetOpeningStatus]);
 
   const { evals: searchmovesEvals, validating: validatingBook } = useBookValidator({
     fen: currentFen,
@@ -706,6 +722,32 @@ export function App() {
     targetOpeningStatus,
   ]);
 
+  // Auto Trap Radar scanning entire trap library against current position + Stockfish lines
+  const trapRadar = useMemo(() => {
+    if (!showTrapArrows || currentChess.isGameOver()) return null;
+    return scanTrapLibrary({
+      fen: currentFen,
+      currentPly: currentNode.ply,
+      orientation,
+      engineLines: currentEngineLines,
+      bookMoveEvals,
+      toleranceCp: scoreToleranceCp,
+      allowInaccuracy: allowTrapInaccuracy,
+      lang: language,
+    });
+  }, [
+    allowTrapInaccuracy,
+    bookMoveEvals,
+    currentChess,
+    currentEngineLines,
+    currentFen,
+    currentNode.ply,
+    language,
+    orientation,
+    scoreToleranceCp,
+    showTrapArrows,
+  ]);
+
   const handleToggleBookmark = useCallback((openingId: string) => {
     setBookmarkedIds((prev) =>
       prev.includes(openingId) ? prev.filter((id) => id !== openingId) : [openingId, ...prev]
@@ -724,6 +766,7 @@ export function App() {
         setOrientation(preset.side === 'black' ? 'black' : 'white');
       }
       if (preset.isTrap) {
+        setShowTrapArrows(true);
         setShowTrapGps(true);
       }
     },
@@ -1587,42 +1630,45 @@ export function App() {
       }
     }
 
-    // 2. Opening Book Arrows (Abu-abu / Gray)
+    // 2. Opening Book Arrow: strictly 1 black dashed arrow (#171614) with number label
     if (showBookArrows && bookInfo.candidates.length > 0) {
-      const bookCands = bookInfo.candidates.slice(0, 6);
-      const maxWeight = Math.max(...bookInfo.candidates.map((c) => c.weight), 1);
-      for (let i = bookCands.length - 1; i >= 0; i--) {
-        const cand = bookCands[i];
-        const isHovered = hoveredBookMove?.uci === cand.uci;
-        const ratio = cand.weight / maxWeight;
-        list.push({
-          from: cand.from,
-          to: cand.to,
-          color: isHovered ? '#c4c9d0' : '#85898f',
-          opacity: isHovered ? 0.95 : 0.42 + ratio * 0.36,
-          width: isHovered ? 0.13 : 0.065 + ratio * 0.045,
-          layer: isHovered ? 'preview' : 'book',
-          priority: isHovered ? 0 : i + 1,
-          label: isHovered ? cand.san : undefined,
-          goalTitle: `${t.tabBook} · ${cand.san}`,
-          goalText:
-            cand.note ||
-            (language === 'en'
-              ? `Theory move for ${cand.openingName}.`
-              : `Langkah teori ${cand.openingName}.`),
-        });
-      }
-    } else if (hoveredBookMove) {
+      const topBook = bookInfo.candidates[0];
+      const isHovered = hoveredBookMove?.uci === topBook.uci;
+      list.push({
+        from: topBook.from,
+        to: topBook.to,
+        color: '#171614',
+        opacity: isHovered ? 0.96 : 0.88,
+        width: isHovered ? 0.125 : 0.105,
+        dashed: true,
+        layer: isHovered ? 'preview' : 'book',
+        priority: isHovered ? 0 : 1,
+        label: '1',
+        goalTitle: `${t.tabBook} · #1 ${topBook.san}`,
+        goalText:
+          topBook.note ||
+          (language === 'en'
+            ? `Theory move for ${topBook.openingName}.`
+            : `Langkah teori ${topBook.openingName}.`),
+      });
+    }
+    if (
+      hoveredBookMove &&
+      (!showBookArrows || hoveredBookMove.uci !== bookInfo.candidates[0]?.uci)
+    ) {
+      const hoverIdx = bookInfo.candidates.findIndex((c) => c.uci === hoveredBookMove.uci);
+      const rankNum = hoverIdx >= 0 ? hoverIdx + 1 : 1;
       list.push({
         from: hoveredBookMove.from,
         to: hoveredBookMove.to,
-        color: '#c4c9d0',
-        opacity: 0.95,
-        width: 0.13,
+        color: '#171614',
+        opacity: 0.96,
+        width: 0.125,
+        dashed: true,
         layer: 'preview',
         priority: 0,
-        label: hoveredBookMove.san,
-        goalTitle: `${t.tabBook} · ${hoveredBookMove.san}`,
+        label: String(rankNum),
+        goalTitle: `${t.tabBook} · #${rankNum} ${hoveredBookMove.san}`,
         goalText:
           hoveredBookMove.note ||
           (language === 'en'
@@ -1652,15 +1698,26 @@ export function App() {
         if (gpsRouteInfo && gpsRouteInfo.multipv === rankNum) continue;
         if (hasCalibrated && first === calibratedPick.uci) continue;
         const style = enginePalette[i] || enginePalette[enginePalette.length - 1];
+        const isHoveredEngine =
+          hoveredEngineLine?.multipv === rankNum &&
+          hoveredEngineLine.pvUci[0] === first;
         list.push({
           from: first.slice(0, 2),
           to: first.slice(2, 4),
-          color: style.color,
-          opacity: gpsRouteInfo ? 0.24 : hasCalibrated ? style.opacity * 0.5 : style.opacity,
-          width: style.width,
-          layer: 'engine',
-          priority: rankNum,
-          label: `#${rankNum}`,
+          color: isHoveredEngine ? '#209ce6' : style.color,
+          opacity: isHoveredEngine
+            ? 0.98
+            : gpsRouteInfo
+            ? 0.24
+            : hasCalibrated
+            ? style.opacity * 0.5
+            : style.opacity,
+          width: isHoveredEngine ? 0.135 : style.width,
+          layer: isHoveredEngine ? 'preview' : 'engine',
+          priority: isHoveredEngine ? 0 : rankNum,
+          label: isHoveredEngine
+            ? `#${rankNum} ${line.pvSan[0] || ''}`.trim()
+            : `#${rankNum}`,
           gpsMultipv: rankNum,
           goalTitle: `${t.toggleEngine} #${rankNum}`,
           goalText: describeEngineLineGoal(currentFen, line, language),
@@ -1711,8 +1768,8 @@ export function App() {
           label: `${s.step}`,
           goalTitle:
             language === 'en'
-              ? `GPS #${gpsRouteInfo.multipv} · Move ${s.step} (${s.san})`
-              : `GPS #${gpsRouteInfo.multipv} · Langkah ${s.step} (${s.san})`,
+              ? `${t.toggleEngine} #${gpsRouteInfo.multipv} · Move ${s.step} (${s.san})`
+              : `${t.toggleEngine} #${gpsRouteInfo.multipv} · Langkah ${s.step} (${s.san})`,
           goalText: gpsGoalText,
         });
       }
@@ -1732,11 +1789,20 @@ export function App() {
       });
     }
 
-    // Hovered engine PV preview (only when not hovering the already active GPS line)
+    // Hovered engine PV preview (only when not already rendered by ranked engine arrows or active PV route)
     if (
       hoveredEngineLine &&
       hoveredEngineLine.pvUci[0]?.length >= 4 &&
-      gpsRouteInfo?.multipv !== hoveredEngineLine.multipv
+      gpsRouteInfo?.multipv !== hoveredEngineLine.multipv &&
+      !(
+        engineEnabled &&
+        showEngineArrows &&
+        engineState.lines.slice(0, 5).some(
+          (l, idx) =>
+            (l.multipv || idx + 1) === hoveredEngineLine.multipv &&
+            l.pvUci[0] === hoveredEngineLine.pvUci[0]
+        )
+      )
     ) {
       const first = hoveredEngineLine.pvUci[0];
       list.push({
@@ -1748,10 +1814,12 @@ export function App() {
         layer: 'preview',
         priority: 0,
         label: `#${hoveredEngineLine.multipv} ${hoveredEngineLine.pvSan[0] || ''}`.trim(),
+        goalTitle: `${t.toggleEngine} #${hoveredEngineLine.multipv}`,
+        goalText: describeEngineLineGoal(currentFen, hoveredEngineLine, language),
       });
     }
 
-    // 3b. Permanent Vision Arrows: Live Trap Vision + Trap GPS OR Bookmarked Target Opening
+    // 3b. Permanent Vision Arrows: Pinned Trap / Auto Trap Radar / Bookmarked Opening & Gambit
     let nextVisionIdx = 1;
     const isMyTurn = currentChess.turn() === (orientation === 'white' ? 'w' : 'b');
     const visionActive =
@@ -1760,26 +1828,47 @@ export function App() {
       !currentChess.isGameOver() &&
       isMyTurn;
 
-    if (visionActive && targetOpeningStatus?.preset.isTrap && trapAnalysis) {
-      const primaryIdx = trapAnalysis.primaryMove ? nextVisionIdx++ : null;
+    const activeTrapContext =
+      showTrapArrows && !currentChess.isGameOver() && isMyTurn
+        ? targetOpeningStatus?.preset.isTrap &&
+          targetOpeningStatus.status !== 'complete' &&
+          trapAnalysis
+          ? {
+              analysis: trapAnalysis,
+              preset: targetOpeningStatus.preset,
+              radarCandidate: null,
+            }
+          : !targetOpeningStatus && trapRadar?.bestCandidate
+          ? {
+              analysis: trapRadar.bestCandidate.analysis,
+              preset: trapRadar.bestCandidate.preset,
+              radarCandidate: trapRadar.bestCandidate,
+            }
+          : null
+        : null;
 
-      if (showTrapGps && !gpsRouteInfo && trapAnalysis.gpsSteps.length > 1) {
-        const steps = trapAnalysis.gpsSteps;
+    if (activeTrapContext) {
+      const { analysis: activeTrap, preset: trapPreset, radarCandidate } = activeTrapContext;
+      const shortTrapName = trapPreset.name.split('(')[0].trim();
+      const likelihoodTag = radarCandidate
+        ? ` (${radarCandidate.likelihoodPct}% · ${radarCandidate.likelihoodLabel})`
+        : '';
+      const hasMultiTrapSteps = showTrapGps && !gpsRouteInfo && activeTrap.gpsSteps.length > 1;
+      const primaryIdx = activeTrap.primaryMove ? nextVisionIdx++ : null;
+
+      if (hasMultiTrapSteps) {
+        const steps = activeTrap.gpsSteps;
         for (let i = steps.length - 1; i >= 1; i--) {
           const s = steps[i];
           const progress = steps.length > 2 ? (i - 1) / (steps.length - 2) : 0;
           const stepColor =
-            trapAnalysis.gpsSource === 'engine-recovery'
-              ? s.isTrapSide
-                ? '#2ea8f0'
-                : '#e09648'
-              : trapAnalysis.gpsSource === 'engine-punish'
+            activeTrap.condition === 'sprung' || activeTrap.gpsSource === 'engine-punish'
               ? s.isTrapSide
                 ? '#f5b027'
-                : '#e08648'
+                : '#d98a36'
               : s.isTrapSide
               ? '#e0a838'
-              : '#d98236';
+              : '#d98a36';
           nextVisionIdx = Math.max(nextVisionIdx, s.step + 1);
           list.push({
             from: s.from,
@@ -1790,29 +1879,40 @@ export function App() {
             dashed: true,
             layer: 'vision',
             priority: s.step,
-            label: `v${s.step}`,
-            goalTitle: `${t.trapEngineAnalysis} · ${s.step}.${s.san}`,
-            goalText: trapAnalysis.conditionSummary,
+            label: `Trap ${s.step}`,
+            goalTitle: `${shortTrapName} · Trap ${s.step} (${s.san})${likelihoodTag}`,
+            goalText: activeTrap.conditionSummary,
           });
         }
       }
 
-      if (trapAnalysis.primaryMove && primaryIdx !== null) {
+      if (activeTrap.primaryMove && primaryIdx !== null) {
+        const primaryColor = activeTrap.condition === 'sprung' ? '#f5b027' : '#e0a838';
+        const primaryLabel = hasMultiTrapSteps
+          ? 'Trap 1'
+          : activeTrap.condition === 'sprung'
+          ? 'Trap!'
+          : 'Trap';
         list.push({
-          from: trapAnalysis.primaryMove.from,
-          to: trapAnalysis.primaryMove.to,
-          color: trapAnalysis.primaryMove.color,
+          from: activeTrap.primaryMove.from,
+          to: activeTrap.primaryMove.to,
+          color: primaryColor,
           opacity: 0.95,
-          width: trapAnalysis.condition === 'sprung' ? 0.14 : 0.125,
-          dashed: trapAnalysis.primaryMove.dashed,
+          width: activeTrap.condition === 'sprung' ? 0.14 : 0.125,
+          dashed: activeTrap.primaryMove.dashed,
           layer: 'vision',
           priority: primaryIdx,
-          label: `v${primaryIdx}`,
-          goalTitle: `${targetOpeningStatus.preset.name.split('(')[0].trim()} · ${trapAnalysis.conditionLabel}`,
-          goalText: trapAnalysis.conditionSummary,
+          label: primaryLabel,
+          goalTitle: `${shortTrapName} · ${activeTrap.conditionLabel}${likelihoodTag}`,
+          goalText: activeTrap.conditionSummary,
         });
       }
-    } else if (visionActive && targetOpeningStatus?.status === 'on-track' && targetOpeningStatus.nextMove) {
+    } else if (
+      visionActive &&
+      !targetOpeningStatus?.preset.isTrap &&
+      targetOpeningStatus?.status === 'on-track' &&
+      targetOpeningStatus.nextMove
+    ) {
       const targetPlan =
         targetOpeningStatus.preset.side === 'black'
           ? language === 'en' && targetOpeningStatus.preset.planBlackEn
@@ -1847,6 +1947,7 @@ export function App() {
       });
     } else if (
       visionActive &&
+      !targetOpeningStatus?.preset.isTrap &&
       targetOpeningStatus?.status === 'deviated' &&
       objectiveEnginePick &&
       objectiveEnginePick.line.pvUci[0]?.length >= 4
@@ -1928,6 +2029,8 @@ export function App() {
         ? 0.72
         : 0.56;
 
+      const threatTitle = `${t.toggleThreat} · ${currentThreat.severityLabel} (${currentThreat.san})`;
+
       if (currentThreat.extraArrows) {
         for (const ex of currentThreat.extraArrows) {
           list.push({
@@ -1938,7 +2041,7 @@ export function App() {
             width: threatWidth,
             layer: 'threat',
             priority: 2,
-            goalTitle: currentThreat.severityLabel,
+            goalTitle: threatTitle,
             goalText: currentThreat.description,
           });
         }
@@ -1953,7 +2056,7 @@ export function App() {
         layer: hoverThreat ? 'preview' : 'threat',
         priority: 1,
         label: hoverThreat ? currentThreat.severityLabel : undefined,
-        goalTitle: currentThreat.severityLabel,
+        goalTitle: threatTitle,
         goalText: currentThreat.description,
       });
     }
@@ -1995,11 +2098,13 @@ export function App() {
     showEngineArrows,
     showStrategyArrows,
     showThreatArrows,
+    showTrapArrows,
     showTrapGps,
     strategyReport.suggestions,
     t,
     targetOpeningStatus,
     trapAnalysis,
+    trapRadar,
     userArrows,
   ]);
 
@@ -2301,6 +2406,9 @@ export function App() {
               onLoadOpening={handleLoadOpening}
               onResetBoard={handleResetBoard}
               trapAnalysis={trapAnalysis}
+              trapRadar={trapRadar}
+              showTrapArrows={showTrapArrows}
+              onToggleTrapArrows={() => setShowTrapArrows((v) => !v)}
               showTrapGps={showTrapGps}
               onToggleTrapGps={() => setShowTrapGps((v) => !v)}
               allowTrapInaccuracy={allowTrapInaccuracy}
@@ -2390,8 +2498,8 @@ export function App() {
                 </div>
               ) : (
                 <>
-                  {/* Navigation Toolbar directly below the chessboard */}
-                  <div className="mt-2.5">
+                  {/* Navigation Toolbar & Arrow On/Off Toggles directly below the chessboard */}
+                  <div className="mt-2.5 space-y-1.5">
                     <BoardNavBar
                       lang={language}
                       editMode={editMode}
@@ -2403,10 +2511,23 @@ export function App() {
                       onFirst={handleFirst}
                       onLast={handleLast}
                     />
+                    <BoardArrowToggleBar
+                      lang={language}
+                      showBookArrows={showBookArrows}
+                      showEngineArrows={showEngineArrows}
+                      showStrategyArrows={showStrategyArrows}
+                      showThreatArrows={showThreatArrows}
+                      showTrapArrows={showTrapArrows}
+                      onToggleBookArrows={() => setShowBookArrows((v) => !v)}
+                      onToggleEngineArrows={() => setShowEngineArrows((v) => !v)}
+                      onToggleStrategyArrows={() => setShowStrategyArrows((v) => !v)}
+                      onToggleThreatArrows={() => setShowThreatArrows((v) => !v)}
+                      onToggleTrapArrows={() => setShowTrapArrows((v) => !v)}
+                    />
                   </div>
 
-              {/* Compact Board Footer: non-wrapping status row, static legend row & fixed-height Goal box */}
-              <div className="mt-2.5 flex flex-col gap-1.5 text-xs text-[#9c978f]">
+              {/* Compact Board Footer: non-wrapping status row & fixed-height Goal box */}
+              <div className="mt-2 flex flex-col gap-1.5 text-xs text-[#9c978f]">
                 {/* Row 1: Game status + optional GPS chip (fixed single-line height prevents wrap jump) */}
                 <div className="h-5 flex items-center justify-between gap-2 overflow-hidden">
                   <span
@@ -2422,7 +2543,7 @@ export function App() {
                       <span className="inline-flex items-center gap-1.5 text-[#7fd0ff] font-medium whitespace-nowrap">
                         <span className="w-3 border-t-2 border-dashed border-[#2ea8f0] inline-block" />
                         <span className="tabular-nums">
-                          GPS #{gpsRouteInfo.multipv} · {gpsRouteInfo.steps.length} {t.movesUnit}
+                          {t.toggleEngine} #{gpsRouteInfo.multipv} · {gpsRouteInfo.steps.length} {t.movesUnit}
                         </span>
                         <button
                           type="button"
@@ -2438,15 +2559,27 @@ export function App() {
                         </button>
                       </span>
                     )}
-                    {targetOpeningStatus?.preset.isTrap &&
-                      trapAnalysis &&
-                      showTrapGps &&
-                      !gpsRouteInfo &&
-                      trapAnalysis.gpsSteps.length > 0 && (
+                    {(() => {
+                      const activeFooterTrap =
+                        targetOpeningStatus?.preset.isTrap && trapAnalysis
+                          ? trapAnalysis
+                          : !targetOpeningStatus && trapRadar?.bestCandidate
+                          ? trapRadar.bestCandidate.analysis
+                          : null;
+                      if (
+                        !showTrapArrows ||
+                        !activeFooterTrap ||
+                        !showTrapGps ||
+                        gpsRouteInfo ||
+                        activeFooterTrap.gpsSteps.length === 0
+                      ) {
+                        return null;
+                      }
+                      return (
                         <span className="inline-flex items-center gap-1.5 text-[#ffd67a] font-medium whitespace-nowrap">
                           <span className="w-3 border-t-2 border-dashed border-[#e0a838] inline-block" />
                           <span className="tabular-nums">
-                            {t.trapGpsToggle} · {trapAnalysis.gpsSteps.length} {t.movesUnit}
+                            {t.trapGpsToggle} · {activeFooterTrap.gpsSteps.length} {t.movesUnit}
                           </span>
                           <button
                             type="button"
@@ -2458,28 +2591,9 @@ export function App() {
                             <X className="w-3 h-3" />
                           </button>
                         </span>
-                      )}
+                      );
+                    })()}
                   </div>
-                </div>
-
-                {/* Row 2: Static color legend */}
-                <div className="min-h-[18px] flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                    <span className="w-3 h-1 rounded-full bg-[#8f949a] inline-block" />
-                    <span>{t.legendBook}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                    <span className="w-3 h-1 rounded-full bg-[#1b78b8] inline-block" />
-                    <span>{t.legendEngine}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                    <span className="w-3 h-1 rounded-full bg-[#e01b84] inline-block" />
-                    <span>{t.legendThreat}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                    <span className="w-3 h-1 rounded-full bg-[#e0a838] inline-block" />
-                    <span>{t.legendVision}</span>
-                  </span>
                 </div>
 
                 {/* Fixed-height slot: Strategic goal text shown when clicking any arrow shaft */}
@@ -2532,9 +2646,6 @@ export function App() {
               multiPv={multiPv}
               targetDepth={targetDepth}
               engineStepPct={engineStepPct}
-              showEngineArrows={showEngineArrows}
-              showBookArrows={showBookArrows}
-              showStrategyArrows={showStrategyArrows}
               showThreatArrows={showThreatArrows}
               threat={currentThreat}
               threatLoading={threatLoading}
@@ -2542,10 +2653,6 @@ export function App() {
               onChangeMultiPv={setMultiPv}
               onChangeDepth={setTargetDepth}
               onChangeEngineStepPct={setEngineStepPct}
-              onToggleEngineArrows={() => setShowEngineArrows((v) => !v)}
-              onToggleBookArrows={() => setShowBookArrows((v) => !v)}
-              onToggleStrategyArrows={() => setShowStrategyArrows((v) => !v)}
-              onToggleThreatArrows={() => setShowThreatArrows((v) => !v)}
               onHoverThreat={setHoverThreat}
               onPlayUci={handlePlayUci}
               onHoverLine={setHoveredEngineLine}

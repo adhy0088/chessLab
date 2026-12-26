@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { AlertTriangle, Crosshair, Play, RefreshCw, Sparkles, Square, Target } from 'lucide-react';
+import { AlertTriangle, Crosshair, Play, RefreshCw, Target } from 'lucide-react';
 import type { CalibratedMovePick, EngineLine, EngineState, ThreatInfo } from '../types/chess';
 import { TRANSLATIONS, type AppLanguage } from '../utils/i18n';
 
@@ -8,9 +8,6 @@ interface EnginePanelProps {
   multiPv: number;
   targetDepth: number;
   engineStepPct: number;
-  showEngineArrows: boolean;
-  showBookArrows: boolean;
-  showStrategyArrows: boolean;
   showThreatArrows: boolean;
   threat: ThreatInfo | null;
   threatLoading: boolean;
@@ -19,10 +16,6 @@ interface EnginePanelProps {
   onChangeMultiPv: (n: number) => void;
   onChangeDepth: (d: number) => void;
   onChangeEngineStepPct: (pct: number) => void;
-  onToggleEngineArrows: () => void;
-  onToggleBookArrows: () => void;
-  onToggleStrategyArrows: () => void;
-  onToggleThreatArrows: () => void;
   onHoverThreat: (active: boolean) => void;
   onPlayUci: (uci: string) => void;
   onHoverLine: (line: EngineLine | null) => void;
@@ -57,9 +50,6 @@ export const EnginePanel: React.FC<EnginePanelProps> = ({
   multiPv,
   targetDepth,
   engineStepPct,
-  showEngineArrows,
-  showBookArrows,
-  showStrategyArrows,
   showThreatArrows,
   threat,
   threatLoading,
@@ -68,10 +58,6 @@ export const EnginePanel: React.FC<EnginePanelProps> = ({
   onChangeMultiPv,
   onChangeDepth,
   onChangeEngineStepPct,
-  onToggleEngineArrows,
-  onToggleBookArrows,
-  onToggleStrategyArrows,
-  onToggleThreatArrows,
   onHoverThreat,
   onPlayUci,
   onHoverLine,
@@ -442,62 +428,6 @@ export const EnginePanel: React.FC<EnginePanelProps> = ({
               ))}
             </select>
           </label>
-        </div>
-
-        {/* Arrow toggles */}
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onToggleBookArrows}
-            className={`px-2 py-1 rounded-[3px] border text-[11px] transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1 ${
-              showBookArrows
-                ? 'bg-[#8f949a]/20 border-[#9aa0a6]/60 text-[#e2e4e6]'
-                : 'bg-transparent border-[#3a3733] text-[#7f7b74] hover:text-[#b8b3ab]'
-            }`}
-            title={t.toggleBookTitle}
-          >
-            <Square className="w-2.5 h-2.5 fill-[#9aa0a6] text-[#9aa0a6]" />
-            <span>{t.toggleBook}</span>
-          </button>
-          <button
-            type="button"
-            onClick={onToggleEngineArrows}
-            className={`px-2 py-1 rounded-[3px] border text-[11px] transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1 ${
-              showEngineArrows
-                ? 'bg-[#1b78b8]/25 border-[#3f93cc]/60 text-[#d8ebf8]'
-                : 'bg-transparent border-[#3a3733] text-[#7f7b74] hover:text-[#b8b3ab]'
-            }`}
-            title={t.toggleEngineTitle}
-          >
-            <Square className="w-2.5 h-2.5 fill-[#2f8fd0] text-[#2f8fd0]" />
-            <span>{t.toggleEngine}</span>
-          </button>
-          <button
-            type="button"
-            onClick={onToggleStrategyArrows}
-            className={`px-2 py-1 rounded-[3px] border text-[11px] transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1 ${
-              showStrategyArrows
-                ? 'bg-[#6b6d72]/25 border-[#9ca3af]/50 text-[#e2e4e6]'
-                : 'bg-transparent border-[#3a3733] text-[#7f7b74] hover:text-[#b8b3ab]'
-            }`}
-            title={t.toggleStrategyTitle}
-          >
-            <Sparkles className="w-2.5 h-2.5 text-[#a9aeb5]" />
-            <span>{t.toggleStrategy}</span>
-          </button>
-          <button
-            type="button"
-            onClick={onToggleThreatArrows}
-            className={`px-2 py-1 rounded-[3px] border text-[11px] transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1 ${
-              showThreatArrows
-                ? 'bg-[#e01b84]/20 border-[#e01b84]/65 text-[#ffd1ea]'
-                : 'bg-transparent border-[#3a3733] text-[#7f7b74] hover:text-[#b8b3ab]'
-            }`}
-            title={t.toggleThreatTitle}
-          >
-            <Square className="w-2.5 h-2.5 fill-[#e01b84] text-[#e01b84]" />
-            <span>{t.toggleThreat}</span>
-          </button>
         </div>
       </div>
     </div>

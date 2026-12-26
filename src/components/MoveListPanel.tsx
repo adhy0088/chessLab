@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Sparkles,
   Square,
+  Zap,
 } from 'lucide-react';
 import { CLASSIFICATION_META, type MainlineAnalysisStats } from '../utils/moveClassification';
 import { CLASSIFICATION_LABELS, TRANSLATIONS, type AppLanguage } from '../utils/i18n';
@@ -121,6 +122,178 @@ export const BoardNavBar: React.FC<BoardNavBarProps> = ({
           <Pencil className="w-3.5 h-3.5" />
         </button>
       )}
+    </div>
+  );
+};
+
+export interface BoardArrowToggleBarProps {
+  lang?: AppLanguage;
+  showBookArrows: boolean;
+  showEngineArrows: boolean;
+  showStrategyArrows: boolean;
+  showThreatArrows: boolean;
+  showTrapArrows: boolean;
+  onToggleBookArrows: () => void;
+  onToggleEngineArrows: () => void;
+  onToggleStrategyArrows: () => void;
+  onToggleThreatArrows: () => void;
+  onToggleTrapArrows: () => void;
+}
+
+export const BoardArrowToggleBar: React.FC<BoardArrowToggleBarProps> = ({
+  lang = 'en',
+  showBookArrows,
+  showEngineArrows,
+  showStrategyArrows,
+  showThreatArrows,
+  showTrapArrows,
+  onToggleBookArrows,
+  onToggleEngineArrows,
+  onToggleStrategyArrows,
+  onToggleThreatArrows,
+  onToggleTrapArrows,
+}) => {
+  const t = TRANSLATIONS[lang];
+  const onLabel = lang === 'en' ? 'ON' : 'ON';
+  const offLabel = lang === 'en' ? 'OFF' : 'OFF';
+
+  return (
+    <div
+      className="grid grid-cols-5 border border-[#383632] bg-[#1e1d1a] rounded-[4px] overflow-hidden divide-x divide-[#312f2b]"
+      role="group"
+      aria-label={lang === 'en' ? 'Board arrow toggles' : 'Sakelar panah papan'}
+    >
+      <button
+        type="button"
+        aria-pressed={showBookArrows}
+        onClick={onToggleBookArrows}
+        className={`h-8 px-1.5 sm:px-2 flex items-center justify-center gap-1.5 text-[10.5px] sm:text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap min-w-0 ${
+          showBookArrows
+            ? 'bg-[#2c2a26] text-[#f2efe9] shadow-[inset_0_-2px_0_#d8d4cb]'
+            : 'bg-[#1a1916] text-[#78746c] hover:text-[#b8b3ab] hover:bg-[#23211e]'
+        }`}
+        title={t.toggleBookTitle}
+      >
+        <span
+          className={`inline-flex items-center px-1 py-0.5 rounded-[2px] shrink-0 ${
+            showBookArrows ? 'bg-[#dcd8cf]' : 'bg-[#35332f]'
+          }`}
+        >
+          <span className="w-2.5 border-t-2 border-dashed border-[#171614] inline-block" />
+        </span>
+        <span className="truncate">{t.toggleBook}</span>
+        <span
+          className={`hidden sm:inline font-mono text-[9.5px] shrink-0 ${
+            showBookArrows ? 'text-[#d8d4cb]' : 'text-[#5d5a53]'
+          }`}
+        >
+          {showBookArrows ? onLabel : offLabel}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        aria-pressed={showEngineArrows}
+        onClick={onToggleEngineArrows}
+        className={`h-8 px-1.5 sm:px-2 flex items-center justify-center gap-1.5 text-[10.5px] sm:text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap min-w-0 ${
+          showEngineArrows
+            ? 'bg-[#1b78b8]/22 text-[#e1f1fc] shadow-[inset_0_-2px_0_#2f8fd0]'
+            : 'bg-[#1a1916] text-[#78746c] hover:text-[#b8b3ab] hover:bg-[#23211e]'
+        }`}
+        title={t.toggleEngineTitle}
+      >
+        <span
+          className={`w-2.5 h-1 rounded-full shrink-0 ${
+            showEngineArrows ? 'bg-[#2f8fd0]' : 'bg-[#54514b]'
+          }`}
+        />
+        <span className="truncate">{t.toggleEngine}</span>
+        <span
+          className={`hidden sm:inline font-mono text-[9.5px] shrink-0 ${
+            showEngineArrows ? 'text-[#7fd0ff]' : 'text-[#5d5a53]'
+          }`}
+        >
+          {showEngineArrows ? onLabel : offLabel}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        aria-pressed={showStrategyArrows}
+        onClick={onToggleStrategyArrows}
+        className={`h-8 px-1.5 sm:px-2 flex items-center justify-center gap-1.5 text-[10.5px] sm:text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap min-w-0 ${
+          showStrategyArrows
+            ? 'bg-[#6b6d72]/25 text-[#eef0f2] shadow-[inset_0_-2px_0_#a9aeb5]'
+            : 'bg-[#1a1916] text-[#78746c] hover:text-[#b8b3ab] hover:bg-[#23211e]'
+        }`}
+        title={t.toggleStrategyTitle}
+      >
+        <Sparkles
+          className={`w-3 h-3 shrink-0 ${
+            showStrategyArrows ? 'text-[#c2c6cc]' : 'text-[#615d56]'
+          }`}
+        />
+        <span className="truncate">{t.toggleStrategy}</span>
+        <span
+          className={`hidden sm:inline font-mono text-[9.5px] shrink-0 ${
+            showStrategyArrows ? 'text-[#c2c6cc]' : 'text-[#5d5a53]'
+          }`}
+        >
+          {showStrategyArrows ? onLabel : offLabel}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        aria-pressed={showThreatArrows}
+        onClick={onToggleThreatArrows}
+        className={`h-8 px-1.5 sm:px-2 flex items-center justify-center gap-1.5 text-[10.5px] sm:text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap min-w-0 ${
+          showThreatArrows
+            ? 'bg-[#e01b84]/20 text-[#ffd6ec] shadow-[inset_0_-2px_0_#e01b84]'
+            : 'bg-[#1a1916] text-[#78746c] hover:text-[#b8b3ab] hover:bg-[#23211e]'
+        }`}
+        title={t.toggleThreatTitle}
+      >
+        <span
+          className={`w-2.5 h-1 rounded-full shrink-0 ${
+            showThreatArrows ? 'bg-[#e01b84]' : 'bg-[#54514b]'
+          }`}
+        />
+        <span className="truncate">{t.toggleThreat}</span>
+        <span
+          className={`hidden sm:inline font-mono text-[9.5px] shrink-0 ${
+            showThreatArrows ? 'text-[#ff8cc8]' : 'text-[#5d5a53]'
+          }`}
+        >
+          {showThreatArrows ? onLabel : offLabel}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        aria-pressed={showTrapArrows}
+        onClick={onToggleTrapArrows}
+        className={`h-8 px-1.5 sm:px-2 flex items-center justify-center gap-1.5 text-[10.5px] sm:text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap min-w-0 ${
+          showTrapArrows
+            ? 'bg-[#e0a838]/20 text-[#ffe196] shadow-[inset_0_-2px_0_#e0a838]'
+            : 'bg-[#1a1916] text-[#78746c] hover:text-[#b8b3ab] hover:bg-[#23211e]'
+        }`}
+        title={t.toggleTrapTitle}
+      >
+        <Zap
+          className={`w-3 h-3 shrink-0 ${
+            showTrapArrows ? 'text-[#e0a838] fill-[#e0a838]/30' : 'text-[#615d56]'
+          }`}
+        />
+        <span className="truncate">{t.toggleTrap}</span>
+        <span
+          className={`hidden sm:inline font-mono text-[9.5px] shrink-0 ${
+            showTrapArrows ? 'text-[#f5c766]' : 'text-[#5d5a53]'
+          }`}
+        >
+          {showTrapArrows ? onLabel : offLabel}
+        </span>
+      </button>
     </div>
   );
 };

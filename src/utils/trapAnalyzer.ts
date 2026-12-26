@@ -7,6 +7,9 @@ import type {
   TrapAnalysisResult,
   TrapGoalSpec,
   TrapGpsStep,
+  TrapLikelihoodTier,
+  TrapRadarCandidate,
+  TrapRadarResult,
 } from '../types/chess';
 import {
   formatCpDelta,
@@ -14,6 +17,7 @@ import {
   scoreToSideCp,
 } from './gambitEvaluator';
 import { evalToWinPercent } from './moveClassification';
+import { lookupOpeningBook, normalizeFenKey, OPENING_PRESETS } from '../data/openings';
 import type { AppLanguage } from './i18n';
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
@@ -621,8 +625,8 @@ export function analyzeActiveTrap(params: {
       conditionSummary:
         engineSteps.length > 0 && engineScoreText
           ? en
-            ? `Trap Goal unlocked! Stockfish confirms ${engineScoreText} — follow the GPS strike line.`
-            : `Goal Trap terpicu! Stockfish mengonfirmasi ${engineScoreText} — ikuti jalur GPS eksekusi.`
+            ? `Trap Goal unlocked! Stockfish confirms ${engineScoreText} — follow the Trap strike line.`
+            : `Goal Trap terpicu! Stockfish mengonfirmasi ${engineScoreText} — ikuti jalur eksekusi Trap.`
           : en
           ? 'Opponent took the bait! Execute the trap payoff sequence now.'
           : 'Lawan memakan umpan! Segera eksekusi kombinasi jebakan.',
@@ -632,7 +636,7 @@ export function analyzeActiveTrap(params: {
             to: firstStep.to,
             uci: firstStep.uci,
             san: firstStep.san,
-            label: en ? 'STRIKE!' : 'EKSEKUSI!',
+            label: 'Trap!',
             color: '#f5b027',
             dashed: false,
           }
@@ -783,8 +787,8 @@ export function analyzeActiveTrap(params: {
           to: nextMove.to,
           uci: nextMove.uci,
           san: nextMove.san,
-          label: engineQualityTag === 'inaccuracy' ? 'Goal ?!' : en ? 'Trap' : 'Jebakan',
-          color: primaryColor,
+          label: 'Trap',
+          color: '#e0a838',
           dashed,
         },
         gpsSteps,
@@ -863,7 +867,7 @@ export function analyzeActiveTrap(params: {
     };
   }
 
-  // 4. Trap Complete OR Opponent Dodged -> Goal-Focused Adaptive Engine GPS keeps Vision ON!
+  // 4. Trap Complete OR Opponent Dodged -> Goal-Focused Adaptive Engine Trap Plan keeps Vision ON!
   const activeEngineLine = goalPick?.line || leadLine;
   const gpsSteps = activeEngineLine
     ? buildStepsFromEngineLine(fen, activeEngineLine, trapSide, 8)
@@ -917,30 +921,30 @@ export function analyzeActiveTrap(params: {
         : 'Jebakan Selesai — Konversi Engine'
       : pickedGoalInaccuracy
       ? en
-        ? 'Goal GPS Active (?! Inaccuracy OK)'
-        : 'GPS Fokus Goal Aktif (?! Inakurasi OK)'
+        ? 'Trap Focus Active (?! Inaccuracy OK)'
+        : 'Trap Fokus Goal Aktif (?! Inakurasi OK)'
       : en
-      ? 'Opponent Dodged — Goal GPS Active'
-      : 'Lawan Menghindar — GPS Fokus Goal',
+      ? 'Opponent Dodged — Trap Plan Active'
+      : 'Lawan Menghindar — Rencana Trap Aktif',
     conditionSummary: isComplete
       ? en
-        ? `Trap sequence finished (${engineScoreText || 'analyzing'}). Follow Stockfish GPS to convert.`
-        : `Urutan jebakan selesai (${engineScoreText || 'menganalisis'}). Ikuti Engine GPS untuk menuntaskan.`
+        ? `Trap sequence finished (${engineScoreText || 'analyzing'}). Follow Stockfish trap plan to convert.`
+        : `Urutan jebakan selesai (${engineScoreText || 'menganalisis'}). Ikuti rencana Trap engine untuk menuntaskan.`
       : firstStep
       ? en
-        ? `Opponent dodged. Goal GPS picks ${firstStep.san}${goalReasonText ? ` (${goalReasonText})` : ''} (${engineScoreText || '...'}).`
-        : `Lawan menghindar. GPS Fokus Goal memilih ${firstStep.san}${goalReasonText ? ` (${goalReasonText})` : ''} (${engineScoreText || '...'}).`
+        ? `Opponent dodged. Trap plan picks ${firstStep.san}${goalReasonText ? ` (${goalReasonText})` : ''} (${engineScoreText || '...'}).`
+        : `Lawan menghindar. Rencana Trap memilih ${firstStep.san}${goalReasonText ? ` (${goalReasonText})` : ''} (${engineScoreText || '...'}).`
       : en
-      ? 'Opponent avoided the trap. Waiting for Stockfish GPS line…'
-      : 'Lawan menghindari jebakan. Menunggu jalur GPS dari Stockfish…',
+      ? 'Opponent avoided the trap. Waiting for Stockfish Trap line…'
+      : 'Lawan menghindari jebakan. Menunggu jalur Trap dari Stockfish…',
     primaryMove: firstStep
       ? {
           from: firstStep.from,
           to: firstStep.to,
           uci: firstStep.uci,
           san: firstStep.san,
-          label: isComplete ? (en ? 'Convert' : 'Tuntaskan') : pickedGoalInaccuracy ? 'Goal ?!' : 'Goal GPS',
-          color: isWinning ? '#f5b027' : pickedGoalInaccuracy ? '#e0a838' : '#2ea8f0',
+          label: 'Trap',
+          color: isWinning ? '#f5b027' : '#e0a838',
           dashed: !isWinning && !pickedGoalInaccuracy,
         }
       : undefined,
@@ -965,7 +969,7 @@ export function analyzeActiveTrap(params: {
         ? `?! Goal Inaccuracy (${formatCpDelta(dodgedDelta!)})`
         : `?! Inakurasi Goal (${formatCpDelta(dodgedDelta!)})`
       : en
-      ? 'Goal-Aligned Engine Plan'
+      ? 'Goal-Aligned Trap Plan'
       : 'Rencana Fokus Goal Trap',
     allowInaccuracyActive: allowInaccuracy,
     trapGoals,
@@ -979,5 +983,255 @@ export function analyzeActiveTrap(params: {
     expectedBaitSan: null,
     recommendedPlayUci: isTrapSidesTurn && firstStep ? firstStep.uci : null,
     recommendedPlaySan: isTrapSidesTurn && firstStep ? firstStep.san : null,
+  };
+}
+
+interface IndexedTrapStep {
+  stepIndex: number;
+  nextMove?: {
+    from: string;
+    to: string;
+    uci: string;
+    san: string;
+    moveNumberLabel: string;
+  };
+}
+
+interface IndexedTrapEntry {
+  preset: OpeningPreset;
+  triggerPly: number;
+  stepMap: Map<string, IndexedTrapStep>;
+  baitFenKey: string | null;
+  baitMoveSan: string | null;
+  baitIsCapture: boolean;
+  baitIsBookMove: boolean;
+}
+
+let cachedTrapIndex: IndexedTrapEntry[] | null = null;
+
+function getTrapIndex(): IndexedTrapEntry[] {
+  if (cachedTrapIndex) return cachedTrapIndex;
+  const traps = OPENING_PRESETS.filter((p) => p.isTrap);
+  cachedTrapIndex = traps.map((preset) => {
+    const replay = new Chess();
+    const stepMap = new Map<string, IndexedTrapStep>();
+    const triggerPly = preset.trapTriggerPly ?? Math.max(2, preset.moves.length - 2);
+    let baitFenKey: string | null = null;
+    let baitMoveSan: string | null = null;
+    let baitIsCapture = false;
+    let baitIsBookMove = false;
+
+    for (let i = 0; i < preset.moves.length; i++) {
+      const preMoveFen = replay.fen();
+      const fenKey = normalizeFenKey(preMoveFen);
+      let mv;
+      try {
+        mv = replay.move(preset.moves[i]);
+      } catch {
+        break;
+      }
+      if (!mv) break;
+      const moveNumberLabel = `${Math.floor(i / 2) + 1}.${i % 2 === 0 ? '' : '..'}`;
+      if (!stepMap.has(fenKey)) {
+        stepMap.set(fenKey, {
+          stepIndex: i,
+          nextMove: {
+            from: mv.from,
+            to: mv.to,
+            uci: mv.from + mv.to + (mv.promotion || ''),
+            san: mv.san,
+            moveNumberLabel,
+          },
+        });
+      }
+      // The opponent's bait move is right before triggerPly (step index === triggerPly - 1)
+      if (i === triggerPly - 1) {
+        baitFenKey = fenKey;
+        baitMoveSan = mv.san;
+        baitIsCapture = Boolean(mv.captured);
+        const uci = mv.from + mv.to + (mv.promotion || '');
+        baitIsBookMove = lookupOpeningBook(preMoveFen).candidates.some((c) => c.uci === uci);
+      }
+    }
+
+    return {
+      preset,
+      triggerPly,
+      stepMap,
+      baitFenKey,
+      baitMoveSan,
+      baitIsCapture,
+      baitIsBookMove,
+    };
+  });
+  return cachedTrapIndex;
+}
+
+/** Fast lookup of trap move UCIs at the current FEN so Stockfish searchmoves validates them */
+export function getMatchedTrapCandidateUcis(
+  fen: string,
+  orientation: 'white' | 'black'
+): string[] {
+  const key = normalizeFenKey(fen);
+  const currentTurn = (fen.split(' ')[1] || 'w') as 'w' | 'b';
+  const myTurn = currentTurn === (orientation === 'white' ? 'w' : 'b');
+  if (!myTurn) return [];
+
+  const ucis: string[] = [];
+  for (const entry of getTrapIndex()) {
+    if (entry.preset.side !== orientation) continue;
+    const match = entry.stepMap.get(key);
+    if (match?.nextMove?.uci) {
+      ucis.push(match.nextMove.uci);
+    }
+  }
+  return Array.from(new Set(ucis));
+}
+
+/**
+ * Automatically scans the entire Trap Library against the current position (transposition-safe)
+ * and uses Stockfish evaluation + bait plausibility to score execution likelihood.
+ */
+export function scanTrapLibrary(params: {
+  fen: string;
+  currentPly: number;
+  orientation: 'white' | 'black';
+  engineLines: EngineLine[];
+  bookMoveEvals: Record<string, BookMoveEval>;
+  toleranceCp: number;
+  allowInaccuracy: boolean;
+  lang: AppLanguage;
+}): TrapRadarResult {
+  const {
+    fen,
+    currentPly,
+    orientation,
+    engineLines,
+    bookMoveEvals,
+    toleranceCp,
+    allowInaccuracy,
+    lang,
+  } = params;
+  const en = lang === 'en';
+  const key = normalizeFenKey(fen);
+  const candidates: TrapRadarCandidate[] = [];
+  const candidateUcis: string[] = [];
+
+  for (const entry of getTrapIndex()) {
+    if (entry.preset.side !== orientation) continue;
+    const match = entry.stepMap.get(key);
+    if (!match || !match.nextMove) continue;
+
+    if (match.nextMove.uci) {
+      candidateUcis.push(match.nextMove.uci);
+    }
+
+    const analysis = analyzeActiveTrap({
+      preset: entry.preset,
+      fen,
+      currentPly,
+      targetStatus: 'on-track',
+      stepIndex: match.stepIndex,
+      nextMove: match.nextMove,
+      engineLines,
+      bookMoveEvals,
+      toleranceCp,
+      allowInaccuracy,
+      lang,
+    });
+
+    const pliesToTrigger = Math.max(0, entry.triggerPly - match.stepIndex);
+    let likelihoodPct = 42;
+    let likelihoodTier: TrapLikelihoodTier = 'medium';
+
+    if (analysis.condition === 'sprung') {
+      likelihoodPct = 98;
+      likelihoodTier = 'ready';
+    } else {
+      // Proximity bonus: closer to the bait trigger => much higher probability of reaching it
+      const proximityScore = Math.max(0, 32 - pliesToTrigger * 4);
+
+      // Engine safety / soundness bonus
+      let soundnessScore = 8;
+      if (analysis.soundness === 'winning') soundnessScore = 30;
+      else if (analysis.soundness === 'sound') soundnessScore = 24;
+      else if (analysis.soundness === 'speculative') soundnessScore = 13;
+      else if (analysis.soundness === 'risky') soundnessScore = -14;
+
+      // Bait attractiveness: captures ("free" pawn/piece) or book-plausible moves tempt opponents more
+      let baitBonus = 4;
+      if (entry.baitIsCapture) baitBonus += 12;
+      if (entry.baitIsBookMove) baitBonus += 10;
+      if (analysis.condition === 'bait-turn') {
+        const expectedInTopLines = engineLines.some(
+          (l) => l.pvSan[0] === entry.baitMoveSan && l.multipv <= 3
+        );
+        if (expectedInTopLines) baitBonus += 16;
+      }
+
+      // Beginner traps succeed more frequently against human opponents than obscure 16-ply lines
+      const levelBonus =
+        entry.preset.trapLevel === 1 ? 8 : entry.preset.trapLevel === 2 ? 4 : 0;
+
+      likelihoodPct = Math.max(
+        18,
+        Math.min(95, Math.round(22 + proximityScore + soundnessScore + baitBonus + levelBonus))
+      );
+
+      if (likelihoodPct >= 72) likelihoodTier = 'high';
+      else if (likelihoodPct >= 48) likelihoodTier = 'medium';
+      else likelihoodTier = 'low';
+    }
+
+    const likelihoodLabel =
+      likelihoodTier === 'ready'
+        ? en
+          ? 'Ready to Strike'
+          : 'Siap Eksekusi'
+        : likelihoodTier === 'high'
+        ? en
+          ? 'High Chance'
+          : 'Peluang Tinggi'
+        : likelihoodTier === 'medium'
+        ? en
+          ? 'Moderate'
+          : 'Peluang Sedang'
+        : en
+        ? 'Speculative'
+        : 'Spekulatif';
+
+    const baitHint = entry.baitMoveSan
+      ? en
+        ? `Bait: ${entry.baitMoveSan}`
+        : `Umpan: ${entry.baitMoveSan}`
+      : null;
+
+    candidates.push({
+      preset: entry.preset,
+      stepIndex: match.stepIndex,
+      totalSteps: entry.preset.moves.length,
+      triggerPly: entry.triggerPly,
+      pliesToTrigger,
+      nextMove: match.nextMove,
+      likelihoodPct,
+      likelihoodTier,
+      likelihoodLabel,
+      baitHint,
+      analysis,
+    });
+  }
+
+  // Sort: Sprung first, then highest likelihoodPct, then closest to trigger, then higher soundness
+  candidates.sort((a, b) => {
+    if (a.analysis.condition === 'sprung' && b.analysis.condition !== 'sprung') return -1;
+    if (b.analysis.condition === 'sprung' && a.analysis.condition !== 'sprung') return 1;
+    if (b.likelihoodPct !== a.likelihoodPct) return b.likelihoodPct - a.likelihoodPct;
+    return a.pliesToTrigger - b.pliesToTrigger;
+  });
+
+  return {
+    candidates,
+    bestCandidate: candidates[0] || null,
+    candidateUcis: Array.from(new Set(candidateUcis)),
   };
 }
