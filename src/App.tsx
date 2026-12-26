@@ -2802,28 +2802,36 @@ export function App() {
                     )}
                     {(() => {
                       const activeFooterTrap = activeTrapContext?.analysis ?? null;
+                      const activeFooterPreset = activeTrapContext?.preset ?? null;
                       const bottomTrapSteps = activeFooterTrap
                         ? activeFooterTrap.gpsSteps.filter((s) => s.isTrapSide).length
                         : 0;
+                      const hasTrapVisual =
+                        Boolean(activeFooterTrap?.primaryMove) || bottomTrapSteps > 0;
                       if (
                         !showTrapArrows ||
                         !activeFooterTrap ||
+                        !activeFooterPreset ||
                         !showTrapGps ||
                         gpsRouteInfo ||
-                        bottomTrapSteps === 0
+                        !hasTrapVisual
                       ) {
                         return null;
                       }
+                      const trapDisplayName = activeFooterPreset.name.split('(')[0].trim();
                       return (
                         <span className="inline-flex items-center gap-1.5 text-[#ffd67a] font-medium whitespace-nowrap">
-                          <span className="w-3 border-t-2 border-dashed border-[#e0a838] inline-block" />
-                          <span className="tabular-nums">
-                            {t.trapGpsToggle} · {bottomTrapSteps} {t.movesUnit}
+                          <span className="w-3 border-t-2 border-dashed border-[#e0a838] inline-block shrink-0" />
+                          <span
+                            className="truncate max-w-[220px]"
+                            title={activeFooterPreset.name}
+                          >
+                            {trapDisplayName}
                           </span>
                           <button
                             type="button"
                             onClick={() => setShowTrapGps(false)}
-                            className="text-[#d6b66f] hover:text-white cursor-pointer"
+                            className="text-[#d6b66f] hover:text-white cursor-pointer shrink-0"
                             title={t.closeGps}
                             aria-label={t.closeGps}
                           >
