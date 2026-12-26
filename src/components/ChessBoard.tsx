@@ -368,8 +368,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     const ux = dx / len;
     const uy = dy / len;
     const strokeWidth = arrow.width ?? 0.105;
-    const headLength = Math.max(0.17, strokeWidth * 2.35);
-    const headWidth = Math.max(0.19, strokeWidth * 2.55);
+    const headLength = Math.max(0.24, strokeWidth * 2.35);
+    const headWidth = Math.max(0.26, strokeWidth * 2.55);
     const startOffset = 0.24;
     const endOffset = 0.1;
     const isCurved = Math.abs(curveOffset) >= 0.005;
@@ -742,9 +742,6 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       ? `0.14 ${(strokeWidth + outlinePad * 2 + 0.085).toFixed(3)}`
       : undefined;
     const isTrapTextLabel = Boolean(arrow.label && /^trap\b/i.test(arrow.label));
-    const isPrimaryTrapLabel = Boolean(
-      arrow.label && /^trap(?:\s*1|!)?$/i.test(arrow.label)
-    );
     const isCompactNumberLabel = Boolean(
       arrow.label &&
         (arrow.layer === 'vision' ||
@@ -824,19 +821,17 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             textAnchor="middle"
             dominantBaseline="central"
             fontSize={
-              isPrimaryTrapLabel
-                ? 0.18
-                : isTrapTextLabel
-                ? 0.142
+              isTrapTextLabel
+                ? 0.165
                 : arrow.label.startsWith('#') || arrow.layer === 'vision' || arrow.layer === 'book'
                 ? 0.215
                 : 0.2
             }
-            fontWeight={isTrapTextLabel && !isPrimaryTrapLabel ? 700 : 800}
+            fontWeight={800}
             fontFamily="'JetBrains Mono', monospace"
             fill={tipFillColor}
             stroke="#141311"
-            strokeWidth={isPrimaryTrapLabel ? 0.062 : isTrapTextLabel ? 0.046 : 0.068}
+            strokeWidth={isTrapTextLabel ? 0.058 : 0.068}
             strokeLinejoin="round"
             style={{ paintOrder: 'stroke', pointerEvents: 'none' }}
           >
