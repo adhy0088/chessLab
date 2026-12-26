@@ -4,6 +4,7 @@ import { FileText, Globe, Heart, MoreVertical, Volume2, VolumeX, X } from 'lucid
 import { ChessBoard } from './components/ChessBoard';
 import { EnginePanel } from './components/EnginePanel';
 import { OpeningPanel, type TargetOpeningStatus } from './components/OpeningPanel';
+import { TrapSelectorPanel } from './components/TrapSelectorPanel';
 import {
   AnalysisStatsBar,
   BoardArrowToggleBar,
@@ -309,7 +310,7 @@ export function App() {
   // UI & workspace state
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
   const [strategyFocusMode, setStrategyFocusMode] = useState<'bottom' | 'white' | 'black'>('bottom');
-  const [leftMode, setLeftMode] = useState<'explorer' | 'strategy' | 'repertoire'>('repertoire');
+  const [leftMode, setLeftMode] = useState<'explorer' | 'strategy'>('explorer');
   const [language, setLanguage] = useState<AppLanguage>(initialPrefs.language);
   const t = TRANSLATIONS[language];
   const [theme, setTheme] = useState<BoardColorTheme>(initialPrefs.theme);
@@ -710,6 +711,7 @@ export function App() {
       bookMoveEvals,
       toleranceCp: scoreToleranceCp,
       allowInaccuracy: allowTrapInaccuracy,
+      orientation,
       lang: language,
     });
   }, [
@@ -719,6 +721,7 @@ export function App() {
     currentFen,
     currentNode.ply,
     language,
+    orientation,
     scoreToleranceCp,
     targetOpeningStatus,
   ]);
@@ -777,6 +780,7 @@ export function App() {
       bookMoveEvals,
       toleranceCp: scoreToleranceCp,
       allowInaccuracy: allowTrapInaccuracy,
+      orientation,
       lang: language,
     });
   }, [
@@ -788,6 +792,7 @@ export function App() {
     currentNode.ply,
     language,
     latchedTrapPreset,
+    orientation,
     scoreToleranceCp,
     showTrapArrows,
     targetOpeningStatus,
@@ -820,7 +825,9 @@ export function App() {
     ) {
       const lead = engineState.lines[0];
       if (lead) {
-        const trapSign = latchedTrapPreset.side === 'black' ? -1 : 1;
+        const effectiveSide =
+          latchedTrapPreset.side === 'both' ? orientation : latchedTrapPreset.side;
+        const trapSign = effectiveSide === 'black' ? -1 : 1;
         const cpForTrap =
           lead.scoreType === 'mate'
             ? (lead.scoreValue > 0 ? 1 : -1) * trapSign * 10000
@@ -839,6 +846,7 @@ export function App() {
     latchedTrapAnalysis,
     latchedTrapId,
     latchedTrapPreset,
+    orientation,
     showTrapArrows,
     targetOpeningStatus,
     trapRadar?.bestCandidate,
@@ -859,7 +867,7 @@ export function App() {
       }
       setTargetOpeningId(preset.id);
       setBookmarkedIds((prev) => (prev.includes(preset.id) ? prev : [preset.id, ...prev]));
-      if (currentNodeId === 'root' || preset.isTrap) {
+      if ((currentNodeId === 'root' || preset.isTrap) && preset.side !== 'both') {
         setOrientation(preset.side === 'black' ? 'black' : 'white');
       }
       if (preset.isTrap) {
@@ -912,6 +920,18 @@ export function App() {
       setActiveGpsMultipv(null);
     }
   }, [engineEnabled, showEngineArrows]);
+
+  // Auto-unpin a side-specific trap when the bottom board color no longer matches it
+  useEffect(() => {
+    if (
+      targetOpeningStatus?.preset.isTrap &&
+      targetOpeningStatus.preset.side !== 'both' &&
+      targetOpeningStatus.preset.side !== orientation
+    ) {
+      setTargetOpeningId(null);
+      setLatchedTrapId(null);
+    }
+  }, [orientation, targetOpeningStatus]);
 
   // Turn off Vision when a non-trap opening/gambit completes, or when any game finishes
   useEffect(() => {
@@ -1368,14 +1388,15 @@ export function App() {
       setCurrentNodeId(parentId);
       setUserArrows([]);
       setHighlights([]);
-      setOrientation(preset.side === 'black' ? 'black' : 'white');
+      if (preset.side !== 'both') {
+        setOrientation(preset.side === 'black' ? 'black' : 'white');
+      }
       setTargetOpeningId(null);
       setLatchedTrapId(null);
       setPinnedStrategy(null);
       if (preset.isTrap) {
         setShowTrapArrows(true);
         setShowTrapGps(true);
-        setLeftMode('repertoire');
       } else {
         setLeftMode('explorer');
       }
@@ -1714,7 +1735,8 @@ export function App() {
     if (!showTrapArrows || currentChess.isGameOver()) return null;
     if (
       targetOpeningStatus?.preset.isTrap &&
-      targetOpeningStatus.preset.side === orientation &&
+      (targetOpeningStatus.preset.side === 'both' ||
+        targetOpeningStatus.preset.side === orientation) &&
       trapAnalysis
     ) {
       return {
@@ -1725,7 +1747,7 @@ export function App() {
     }
     if (!targetOpeningStatus && trapRadar?.bestCandidate) {
       const cand = trapRadar.bestCandidate;
-      if (cand.preset.side !== orientation) return null;
+      if (cand.preset.side !== 'both' && cand.preset.side !== orientation) return null;
       return {
         analysis: cand.analysis,
         preset: cand.preset,
@@ -1736,7 +1758,7 @@ export function App() {
       !targetOpeningStatus &&
       !trapRadar?.bestCandidate &&
       latchedTrapPreset &&
-      latchedTrapPreset.side === orientation &&
+      (latchedTrapPreset.side === 'both' || latchedTrapPreset.side === orientation) &&
       latchedTrapAnalysis
     ) {
       return {
@@ -2386,7 +2408,10 @@ export function App() {
         {/* Zone 1: Single wordmark */}
         <button
           type="button"
-          onClick={() => setLeftMode('repertoire')}
+          onClick={() => {
+            setEditMode(false);
+            setLeftMode('explorer');
+          }}
           className="text-lg font-bold tracking-tight text-[#f4f1ea] whitespace-nowrap shrink-0 cursor-pointer"
         >
           CaturLab
@@ -2398,13 +2423,11 @@ export function App() {
             type="button"
             onClick={() => {
               setEditMode(false);
-              setLeftMode('repertoire');
+              setTimeout(() => {
+                document.getElementById('trap-selector-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              }, 0);
             }}
-            className={`hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              !editMode && leftMode === 'repertoire'
-                ? 'text-white underline underline-offset-8 decoration-[#e0a838]'
-                : ''
-            }`}
+            className="hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {t.navOpenings}
           </button>
@@ -2652,9 +2675,6 @@ export function App() {
               onLoadOpening={handleLoadOpening}
               onResetBoard={handleResetBoard}
               trapAnalysis={trapAnalysis}
-              trapRadar={trapRadar}
-              showTrapArrows={showTrapArrows}
-              onToggleTrapArrows={handleToggleTrapArrows}
               showTrapGps={showTrapGps}
               onToggleTrapGps={() => setShowTrapGps((v) => !v)}
               allowTrapInaccuracy={allowTrapInaccuracy}
@@ -2886,6 +2906,21 @@ export function App() {
                   )}
                 </div>
               </div>
+
+              {/* Trap selection panel placed directly below the arrow description */}
+              <TrapSelectorPanel
+                lang={language}
+                playerSide={orientation}
+                bookmarkedIds={bookmarkedIds}
+                targetOpeningId={targetOpeningStatus?.preset.id ?? null}
+                trapRadar={trapRadar}
+                showTrapArrows={showTrapArrows}
+                onToggleTrapArrows={handleToggleTrapArrows}
+                onToggleBookmark={handleToggleBookmark}
+                onSelectTargetOpening={handleSelectTargetOpening}
+                onLoadOpening={handleLoadOpening}
+                onPlayUci={handlePlayUci}
+              />
                 </>
               )}
             </div>

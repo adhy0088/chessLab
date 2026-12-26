@@ -458,4 +458,34 @@ export const OPENING_TEXT_EN: Record<string, OpeningTextEn> = {
     planWhite: 'Never play 6.g3?? while Black’s knight sits actively on e4; develop Nf3 or Nd2 instead.',
     planBlack: 'Plant 3...Ne4, open lines with ...d6 and ...Bxd6; if White plays g3??, unleash 6...Nxf2!.',
   },
+  'trap-universal-center-fork': {
+    description: 'Universal Trap (White & Black): Classic Italian & Four Knights tactic! When a bishop and knight sit exposed, capture on e4/e5 and push the center pawn (d4 or ...d5) to fork both pieces.',
+    planWhite: 'Watch out for ...Nxe4 + ...d5, and use the same Nxe5 + d4 fork whenever Black leaves pieces loose.',
+    planBlack: 'When White lines up Bc4 and Nc3 with an undefended e4 pawn, grab 4...Nxe4! 5.Nxe4 d5! to regain the piece with central control.',
+  },
+  'trap-universal-fork-mirror': {
+    description: 'Universal Trap (White & Black): Open e-file rook-fork motif! If the opponent recaptures with the rook while their bishop sits on c4/c5, a central d5/d4 thrust forks both pieces.',
+    planWhite: 'Keep your e1 rook and c4 bishop guarded against ...d5 forks; look for the mirror tactic if Black plays ...Re8 prematurely.',
+    planBlack: 'After Re1 and c3, calculate 6...Nxe4! 7.Rxe4 d5! to win space and attack two pieces at once.',
+  },
+  'trap-universal-poisoned-b-pawn': {
+    description: 'Universal Trap (White & Black): The poisoned b2/b7 pawn ambush! Both sides can lure a greedy queen raid on the b-pawn and punish it with Rb1/Rb8 tempo and Nb5/Nb4 counterattacks.',
+    planWhite: 'After Nc3, let Black snatch ...Qxb2?? then launch Nb5! Rb1 and Ra1 targeting Nxc7+.',
+    planBlack: 'Avoid grabbing b2 recklessly; if White raids b7 early with Qb3, punish with ...Rb8 and ...Nc6.',
+  },
+  'trap-universal-four-knights-pin': {
+    description: 'Universal Trap (White & Black): Classic symmetrical Four Knights trap! Whichever side breaks the mirror first with Nd5 (or ...Nd4) cracks open the castled king’s pawn shield.',
+    planWhite: 'After 7...Bg4?, leap 8.Nd5! and rip open the kingside with Nxf6+ gxf6 Bh6.',
+    planBlack: 'Avoid blindly copying 7...Bg4; break symmetry early with ...Bxc3 or ...Ne7.',
+  },
+  'trap-universal-italian-nd5': {
+    description: 'Universal Trap (White & Black): Mutual Italian Game pin pattern! Copying bishop pins opens opportunities for g4/g5 expansion and a crushing Nd5/Nd4 leap.',
+    planWhite: 'Build Bg5 + Nd5 pressure before Black neutralizes the center or unpins the queen.',
+    planBlack: 'Skip passive mirroring; look for ...Na5 to contest the bishop or ...Be6 to stabilize.',
+  },
+  'trap-universal-greek-mate': {
+    description: 'Universal Trap (White & Black): Iconic Greek Gift sacrifice motif! Whenever a castled king lacks a defending knight on f6/f3, Bxh7+ (White) or ...Bxh2+ (Black) followed by Ng5/Ng4 and queen lift threatens fast mate.',
+    planWhite: 'Aim the d3 bishop, f3 knight, and queen at the kingside; strike Bxh7+ once f6 is vacated.',
+    planBlack: 'Always keep h7/h2 defended against the bishop sac, and seize the mirror ...Bxh2+ attack if White drops the f3 defender.',
+  },
 };

@@ -284,6 +284,9 @@ export interface Translations {
   invalidPgn: string;
   opponentTurnNotice: string;
   sideFilterAll: string;
+  sideFilterBoth: string;
+  sideBothShort: string;
+  sideBothLabel: string;
   strategyFocusLabel: string;
   strategyFocusBottom: (side: string) => string;
   strategyPrepNotice: (side: string, turnSide: string) => string;
@@ -533,6 +536,9 @@ export const TRANSLATIONS: Record<AppLanguage, Translations> = {
     invalidPgn: 'Could not parse PGN. Ensure notation follows standard SAN.',
     opponentTurnNotice: "Opponent's turn — waiting for opponent move",
     sideFilterAll: 'All Sides',
+    sideFilterBoth: 'Both',
+    sideBothShort: 'W/B',
+    sideBothLabel: 'White & Black',
     strategyFocusLabel: 'Strategy for',
     strategyFocusBottom: (side) => `Bottom (${side})`,
     strategyPrepNotice: (side, turnSide) =>
@@ -781,6 +787,9 @@ export const TRANSLATIONS: Record<AppLanguage, Translations> = {
     invalidPgn: 'Format PGN tidak dapat dibaca. Pastikan notasi sesuai standar SAN.',
     opponentTurnNotice: 'Giliran lawan — menunggu langkah lawan',
     sideFilterAll: 'Semua Sisi',
+    sideFilterBoth: 'Keduanya',
+    sideBothShort: 'P/H',
+    sideBothLabel: 'Putih & Hitam',
     strategyFocusLabel: 'Strategi untuk',
     strategyFocusBottom: (side) => `Bawah (${side})`,
     strategyPrepNotice: (side, turnSide) =>

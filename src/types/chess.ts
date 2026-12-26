@@ -291,7 +291,7 @@ export interface OpeningPreset {
   eco: string;
   name: string;
   family: 'e4' | 'd4' | 'flank';
-  side: 'white' | 'black';
+  side: 'white' | 'black' | 'both';
   isGambit?: boolean;
   isTrap?: boolean;
   trapLevel?: TrapLevel; // 1 = Beginner, 2 = Intermediate, 3 = Advanced

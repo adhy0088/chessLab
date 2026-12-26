@@ -135,8 +135,12 @@ function countKingRingAttacks(chess: Chess, attacker: 'w' | 'b', king: { file: n
   return total;
 }
 
-function getDefaultTrapSpecs(preset: OpeningPreset): TrapGoalSpec[] {
-  const weakSq = preset.side === 'black' ? 'f2' : 'f7';
+function getDefaultTrapSpecs(
+  preset: OpeningPreset,
+  orientation: 'white' | 'black' = 'white'
+): TrapGoalSpec[] {
+  const effectiveSide = preset.side === 'both' ? orientation : preset.side;
+  const weakSq = effectiveSide === 'black' ? 'f2' : 'f7';
   return [
     {
       id: `${preset.id}-target`,
@@ -189,7 +193,7 @@ function evaluateTrapGoals(params: {
   const defender: 'w' | 'b' = trapSide === 'w' ? 'b' : 'w';
   const specs = preset.trapGoalSpecs && preset.trapGoalSpecs.length > 0
     ? preset.trapGoalSpecs
-    : getDefaultTrapSpecs(preset);
+    : getDefaultTrapSpecs(preset, trapSide === 'b' ? 'black' : 'white');
 
   const enemyKing = findKing(chess, defender);
   const fen = chess.fen();
@@ -330,12 +334,20 @@ export function pickTrapGoalEngineLine(params: {
   preset: OpeningPreset;
   toleranceCp: number;
   allowInaccuracy: boolean;
+  orientation?: 'white' | 'black';
 }): { line: EngineLine; reasonId: string; reasonEn: string } | null {
-  const { fen, lines, preset, toleranceCp, allowInaccuracy } = params;
+  const { fen, lines, preset, toleranceCp, allowInaccuracy, orientation = 'white' } = params;
   if (lines.length === 0) return null;
 
   const side = (fen.split(' ')[1] || 'w') as 'w' | 'b';
-  const trapSide: 'w' | 'b' = preset.side === 'black' ? 'b' : 'w';
+  const trapSide: 'w' | 'b' =
+    preset.side === 'black'
+      ? 'b'
+      : preset.side === 'white'
+      ? 'w'
+      : orientation === 'black'
+      ? 'b'
+      : 'w';
   if (side !== trapSide) return null;
 
   const lead = lines[0];
@@ -343,7 +355,7 @@ export function pickTrapGoalEngineLine(params: {
   const effectiveTol = allowInaccuracy ? Math.max(toleranceCp, 135) : toleranceCp;
   const specs = preset.trapGoalSpecs && preset.trapGoalSpecs.length > 0
     ? preset.trapGoalSpecs
-    : getDefaultTrapSpecs(preset);
+    : getDefaultTrapSpecs(preset, trapSide === 'b' ? 'black' : 'white');
   const allTargetSquares = Array.from(new Set(specs.flatMap((s) => s.targetSquares)));
   const wantsOpenH = specs.some((s) => s.focus === 'open_file_h');
 
@@ -477,6 +489,7 @@ export function analyzeActiveTrap(params: {
   bookMoveEvals: Record<string, BookMoveEval>;
   toleranceCp: number;
   allowInaccuracy?: boolean;
+  orientation?: 'white' | 'black';
   lang: AppLanguage;
 }): TrapAnalysisResult {
   const {
@@ -490,13 +503,21 @@ export function analyzeActiveTrap(params: {
     bookMoveEvals,
     toleranceCp,
     allowInaccuracy = true,
+    orientation = 'white',
     lang,
   } = params;
 
   const en = lang === 'en';
   const chess = new Chess(fen);
   const currentTurn = chess.turn();
-  const trapSide: 'w' | 'b' = preset.side === 'black' ? 'b' : 'w';
+  const trapSide: 'w' | 'b' =
+    preset.side === 'black'
+      ? 'b'
+      : preset.side === 'white'
+      ? 'w'
+      : orientation === 'black'
+      ? 'b'
+      : 'w';
   const isTrapSidesTurn = currentTurn === trapSide;
   const triggerPly = preset.trapTriggerPly ?? Math.max(2, preset.moves.length - 2);
 
@@ -522,6 +543,7 @@ export function analyzeActiveTrap(params: {
         preset,
         toleranceCp,
         allowInaccuracy,
+        orientation,
       })
     : null;
 
@@ -1091,7 +1113,7 @@ export function getMatchedTrapCandidateUcis(
 
   const ucis: string[] = [];
   for (const entry of getTrapIndex()) {
-    if (entry.preset.side !== orientation) continue;
+    if (entry.preset.side !== 'both' && entry.preset.side !== orientation) continue;
     const match = entry.stepMap.get(key);
     if (match?.nextMove?.uci) {
       ucis.push(match.nextMove.uci);
@@ -1137,7 +1159,7 @@ export function scanTrapLibrary(params: {
   }
 
   for (const entry of getTrapIndex()) {
-    if (entry.preset.side !== orientation) continue;
+    if (entry.preset.side !== 'both' && entry.preset.side !== orientation) continue;
     const match = entry.stepMap.get(key);
     if (!match) continue;
     const isCompleteStep = !match.nextMove;
@@ -1158,6 +1180,7 @@ export function scanTrapLibrary(params: {
       bookMoveEvals,
       toleranceCp,
       allowInaccuracy,
+      orientation,
       lang,
     });
 
