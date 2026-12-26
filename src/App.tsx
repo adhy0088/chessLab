@@ -859,7 +859,7 @@ export function App() {
       }
       setTargetOpeningId(preset.id);
       setBookmarkedIds((prev) => (prev.includes(preset.id) ? prev : [preset.id, ...prev]));
-      if (currentNodeId === 'root') {
+      if (currentNodeId === 'root' || preset.isTrap) {
         setOrientation(preset.side === 'black' ? 'black' : 'white');
       }
       if (preset.isTrap) {
@@ -1702,7 +1702,11 @@ export function App() {
 
   const activeTrapContext = useMemo(() => {
     if (!showTrapArrows || currentChess.isGameOver()) return null;
-    if (targetOpeningStatus?.preset.isTrap && trapAnalysis) {
+    if (
+      targetOpeningStatus?.preset.isTrap &&
+      targetOpeningStatus.preset.side === orientation &&
+      trapAnalysis
+    ) {
       return {
         analysis: trapAnalysis,
         preset: targetOpeningStatus.preset,
@@ -1712,6 +1716,7 @@ export function App() {
     const isMyTurn = currentChess.turn() === (orientation === 'white' ? 'w' : 'b');
     if (!targetOpeningStatus && trapRadar?.bestCandidate) {
       const cand = trapRadar.bestCandidate;
+      if (cand.preset.side !== orientation) return null;
       const cond = cand.analysis.condition;
       const nearTrigger =
         cond === 'bait-turn' && cand.stepIndex >= Math.max(1, cand.triggerPly - 2);
@@ -1723,7 +1728,13 @@ export function App() {
         };
       }
     }
-    if (!targetOpeningStatus && !trapRadar?.bestCandidate && latchedTrapPreset && latchedTrapAnalysis) {
+    if (
+      !targetOpeningStatus &&
+      !trapRadar?.bestCandidate &&
+      latchedTrapPreset &&
+      latchedTrapPreset.side === orientation &&
+      latchedTrapAnalysis
+    ) {
       return {
         analysis: latchedTrapAnalysis,
         preset: latchedTrapPreset,
@@ -2053,62 +2064,89 @@ export function App() {
       const likelihoodTag = radarCandidate
         ? ` (${radarCandidate.likelihoodPct}% · ${radarCandidate.likelihoodLabel})`
         : '';
-      const hasMultiTrapSteps = showTrapGps && !gpsRouteInfo && activeTrap.gpsSteps.length > 1;
-      const primaryIdx = activeTrap.primaryMove ? nextVisionIdx++ : null;
+      const isBaitTurn = activeTrap.condition === 'bait-turn';
+      // Only show Trap arrows for the bottom side's own pieces (never opponent/top pieces)
+      const bottomSteps = activeTrap.gpsSteps.filter((s) => s.isTrapSide);
 
-      if (hasMultiTrapSteps) {
-        const steps = activeTrap.gpsSteps;
-        for (let i = steps.length - 1; i >= 1; i--) {
-          const s = steps[i];
-          const progress = steps.length > 2 ? (i - 1) / (steps.length - 2) : 0;
-          const stepColor =
-            activeTrap.condition === 'sprung' || activeTrap.gpsSource === 'engine-punish'
-              ? s.isTrapSide
+      if (isBaitTurn) {
+        if (showTrapGps && !gpsRouteInfo && bottomSteps.length > 0) {
+          for (let i = bottomSteps.length - 1; i >= 0; i--) {
+            const s = bottomSteps[i];
+            const displayStep = i + 1;
+            const isFirst = i === 0;
+            const progress =
+              bottomSteps.length > 2 && !isFirst ? (i - 1) / (bottomSteps.length - 2) : 0;
+            nextVisionIdx = Math.max(nextVisionIdx, displayStep + 1);
+            list.push({
+              from: s.from,
+              to: s.to,
+              color: '#e0a838',
+              opacity: isFirst ? 0.88 : 0.74 - progress * 0.28,
+              width: isFirst ? 0.145 : 0.068 - progress * 0.022,
+              dashed: true,
+              layer: 'vision',
+              priority: displayStep,
+              label: `Trap ${displayStep}`,
+              goalTitle: `${shortTrapName} · Trap ${displayStep} (${s.san})${likelihoodTag}`,
+              goalText: activeTrap.conditionSummary,
+            });
+          }
+        }
+      } else {
+        const followSteps =
+          activeTrap.primaryMove && bottomSteps[0]?.uci === activeTrap.primaryMove.uci
+            ? bottomSteps.slice(1)
+            : bottomSteps.filter((s) => !activeTrap.primaryMove || s.uci !== activeTrap.primaryMove.uci);
+        const hasMultiBottomSteps = showTrapGps && !gpsRouteInfo && followSteps.length > 0;
+        const primaryIdx = activeTrap.primaryMove ? nextVisionIdx++ : null;
+
+        if (hasMultiBottomSteps) {
+          for (let i = followSteps.length - 1; i >= 0; i--) {
+            const s = followSteps[i];
+            const displayStep = i + 2;
+            const progress = followSteps.length > 1 ? i / (followSteps.length - 1) : 0;
+            const stepColor =
+              activeTrap.condition === 'sprung' || activeTrap.gpsSource === 'engine-punish'
                 ? '#f5b027'
-                : '#d98a36'
-              : s.isTrapSide
-              ? '#e0a838'
-              : '#d98a36';
-          nextVisionIdx = Math.max(nextVisionIdx, s.step + 1);
+                : '#e0a838';
+            nextVisionIdx = Math.max(nextVisionIdx, displayStep + 1);
+            list.push({
+              from: s.from,
+              to: s.to,
+              color: stepColor,
+              opacity: 0.76 - progress * 0.3,
+              width: 0.068 - progress * 0.022,
+              dashed: true,
+              layer: 'vision',
+              priority: displayStep,
+              label: `Trap ${displayStep}`,
+              goalTitle: `${shortTrapName} · Trap ${displayStep} (${s.san})${likelihoodTag}`,
+              goalText: activeTrap.conditionSummary,
+            });
+          }
+        }
+
+        if (activeTrap.primaryMove && primaryIdx !== null) {
+          const primaryColor = activeTrap.condition === 'sprung' ? '#f5b027' : '#e0a838';
+          const primaryLabel = hasMultiBottomSteps
+            ? 'Trap 1'
+            : activeTrap.condition === 'sprung'
+            ? 'Trap!'
+            : 'Trap';
           list.push({
-            from: s.from,
-            to: s.to,
-            color: stepColor,
-            opacity: 0.76 - progress * 0.3,
-            width: 0.068 - progress * 0.022,
-            dashed: true,
+            from: activeTrap.primaryMove.from,
+            to: activeTrap.primaryMove.to,
+            color: primaryColor,
+            opacity: 0.97,
+            width: activeTrap.condition === 'sprung' ? 0.19 : 0.17,
+            dashed: activeTrap.primaryMove.dashed,
             layer: 'vision',
-            priority: s.step,
-            label: `Trap ${s.step}`,
-            goalTitle: `${shortTrapName} · Trap ${s.step} (${s.san})${likelihoodTag}`,
+            priority: primaryIdx,
+            label: primaryLabel,
+            goalTitle: `${shortTrapName} · ${activeTrap.conditionLabel}${likelihoodTag}`,
             goalText: activeTrap.conditionSummary,
           });
         }
-      }
-
-      if (activeTrap.primaryMove && primaryIdx !== null) {
-        const isBaitTurn = activeTrap.condition === 'bait-turn';
-        const primaryColor = activeTrap.condition === 'sprung' ? '#f5b027' : '#e0a838';
-        const primaryLabel = isBaitTurn
-          ? activeTrap.primaryMove.label
-          : hasMultiTrapSteps
-          ? 'Trap 1'
-          : activeTrap.condition === 'sprung'
-          ? 'Trap!'
-          : 'Trap';
-        list.push({
-          from: activeTrap.primaryMove.from,
-          to: activeTrap.primaryMove.to,
-          color: primaryColor,
-          opacity: isBaitTurn ? 0.88 : 0.97,
-          width: isBaitTurn ? 0.135 : activeTrap.condition === 'sprung' ? 0.19 : 0.17,
-          dashed: activeTrap.primaryMove.dashed,
-          layer: 'vision',
-          priority: primaryIdx,
-          label: primaryLabel,
-          goalTitle: `${shortTrapName} · ${activeTrap.conditionLabel}${likelihoodTag}`,
-          goalText: activeTrap.conditionSummary,
-        });
       }
     } else if (
       visionActive &&
@@ -2764,12 +2802,15 @@ export function App() {
                     )}
                     {(() => {
                       const activeFooterTrap = activeTrapContext?.analysis ?? null;
+                      const bottomTrapSteps = activeFooterTrap
+                        ? activeFooterTrap.gpsSteps.filter((s) => s.isTrapSide).length
+                        : 0;
                       if (
                         !showTrapArrows ||
                         !activeFooterTrap ||
                         !showTrapGps ||
                         gpsRouteInfo ||
-                        activeFooterTrap.gpsSteps.length === 0
+                        bottomTrapSteps === 0
                       ) {
                         return null;
                       }
@@ -2777,7 +2818,7 @@ export function App() {
                         <span className="inline-flex items-center gap-1.5 text-[#ffd67a] font-medium whitespace-nowrap">
                           <span className="w-3 border-t-2 border-dashed border-[#e0a838] inline-block" />
                           <span className="tabular-nums">
-                            {t.trapGpsToggle} · {activeFooterTrap.gpsSteps.length} {t.movesUnit}
+                            {t.trapGpsToggle} · {bottomTrapSteps} {t.movesUnit}
                           </span>
                           <button
                             type="button"
