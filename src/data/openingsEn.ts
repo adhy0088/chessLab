@@ -77,6 +77,12 @@ export const MOVE_NOTES_EN: Record<string, string> = {
   Qxd1: 'Captures White’s queen following the Fajarowicz Trap combination.',
   Nxf2: 'Knight sacrifice on f2 ripping open the White king’s fortress.',
   cxd3: 'Sharp counter-capture attacking White’s queen and winning a clean piece.',
+  b3: 'Anies Gambit / Larsen Opening: opens the queenside fianchetto along the a1–h8 diagonal.',
+  Bb2: 'Pressures the central e5 square and g7 from the flank along the long diagonal.',
+  e3: 'Reinforces the central pawn structure and opens lines for Ne2 and the queen.',
+  d3: 'Flexible supporting pawn preparing c4/e4 breaks or Nd2 maneuvers.',
+  Ne2: 'Develops the knight without blocking the g2 bishop diagonal and readies castling.',
+  Re8: 'Activates the rook along the e-file to reinforce the e5 pawn.',
 };
 
 export interface OpeningTextEn {
@@ -300,6 +306,11 @@ export const OPENING_TEXT_EN: Record<string, OpeningTextEn> = {
     description: 'Most eccentric flank gambit: sacrifices the g4 pawn for the h1–a8 diagonal and rapid b7/d5 pressure.',
     planWhite: 'Combine Bg2 and Qb3 to target d5 and b7, then press on the queenside.',
     planBlack: 'Anchor the d5 center with ...c6/...e6 and develop rapidly while keeping the king safe.',
+  },
+  'anies-gambit': {
+    description: 'Legal adaptation of the viral Indonesian chess meme (moving b3 + g3 simultaneously) as a Double Fianchetto controlling both a1–h8 and h1–a8 diagonals.',
+    planWhite: 'Since FIDE rules forbid moving two pawns at once, play 1.b3 then 2.g3 followed by Bb2 & Bg2. Invite Black’s center and pressure it from both flanks.',
+    planBlack: 'Claim central space with ...e5 and ...d5, defend e5 with ...Nc6/...Bd6, and develop harmoniously.',
   },
   // ================= DEADLY TRAPS (BEGINNER -> ADVANCED) =================
   'trap-scholars-mate': {
