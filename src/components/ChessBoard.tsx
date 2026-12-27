@@ -41,6 +41,7 @@ interface ChessBoardProps {
   onEditMovePiece?: (from: string, to: string) => void;
   onEditDeleteSquare?: (square: string) => void;
   mateSquares?: string[];
+  mateSquareColors?: Record<string, string>;
   bestMoveSquare?: string | null;
   lang?: AppLanguage;
 }
@@ -61,6 +62,81 @@ const HIGHLIGHT_RGBA: Record<HighlightColor, string> = {
   blue: 'rgba(27, 110, 168, 0.5)',
   amber: 'rgba(217, 138, 18, 0.5)',
 };
+
+const THREAT_STAR_PATH =
+  'M 0 -0.148 L 0.038 -0.052 L 0.141 -0.046 L 0.061 0.02 L 0.087 0.12 L 0 0.064 L -0.087 0.12 L -0.061 0.02 L -0.141 -0.046 L -0.038 -0.052 Z';
+
+const MateBoxGlyph: React.FC<{ color: string; outlineColor?: string }> = ({
+  color,
+  outlineColor = '#141311',
+}) => (
+  <>
+    <rect
+      x={-0.142}
+      y={-0.142}
+      width={0.284}
+      height={0.284}
+      rx={0.055}
+      fill={outlineColor}
+    />
+    <rect
+      x={-0.118}
+      y={-0.118}
+      width={0.236}
+      height={0.236}
+      rx={0.038}
+      fill={outlineColor}
+      stroke={color}
+      strokeWidth={0.038}
+    />
+    <text
+      x={0}
+      y={0.006}
+      textAnchor="middle"
+      dominantBaseline="central"
+      fontSize={0.18}
+      fontWeight={900}
+      fontFamily="'JetBrains Mono', monospace"
+      fill={color}
+    >
+      #
+    </text>
+  </>
+);
+
+const TacticalStarGlyph: React.FC<{ color: string; outlineColor?: string }> = ({
+  color,
+  outlineColor = '#141311',
+}) => (
+  <>
+    <path
+      d={THREAT_STAR_PATH}
+      fill={outlineColor}
+      stroke={outlineColor}
+      strokeWidth={0.055}
+      strokeLinejoin="round"
+    />
+    <path d={THREAT_STAR_PATH} fill={color} />
+  </>
+);
+
+function isCompactHeadLabel(arrow: BoardArrow): boolean {
+  if (!arrow.label) return false;
+  return (
+    /^(?:[TtVv#]?\d+!?|[Tt]!?|\d{1,3}%)$/.test(arrow.label.trim())
+  );
+}
+
+function getContrastTextColor(hex: string): string {
+  const clean = hex.replace('#', '').trim();
+  if (clean.length !== 6) return '#ffffff';
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return '#ffffff';
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.56 ? '#141311' : '#ffffff';
+}
 
 function squareToCoord(square: string, orientation: 'white' | 'black'): { x: number; y: number } {
   const f = FILES.indexOf(square[0]);
@@ -145,6 +221,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   onEditMovePiece,
   onEditDeleteSquare,
   mateSquares,
+  mateSquareColors,
   bestMoveSquare,
   lang = 'en',
 }) => {
@@ -252,6 +329,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const curvedArrows = useMemo(() => {
     interface ArrowMeta {
       idx: number;
+      isKnight: boolean;
       start: { x: number; y: number };
       end: { x: number; y: number };
       len: number;
@@ -271,6 +349,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       const dy = end.y - start.y;
       const len = Math.hypot(dx, dy);
       if (len < 0.1) return null;
+      const adx = Math.round(Math.abs(dx));
+      const ady = Math.round(Math.abs(dy));
+      const isKnight = (adx === 2 && ady === 1) || (adx === 1 && ady === 2);
       const ux = dx / len;
       const uy = dy / len;
       const flip = Math.abs(ux) > 1e-4 ? ux < 0 : uy < 0;
@@ -283,6 +364,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       const t2 = end.x * cx + end.y * cy;
       return {
         idx,
+        isKnight,
         start,
         end,
         len,
@@ -299,25 +381,28 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     const n = sortedArrows.length;
     const visited = new Array<boolean>(n).fill(false);
     const offsets = new Array<number>(n).fill(0);
+    const knightShifts = new Array<number>(n).fill(0);
     const perps = sortedArrows.map((_, i) => ({
       x: metas[i]?.canonPerpX ?? 0,
       y: metas[i]?.canonPerpY ?? 1,
     }));
 
     const overlaps = (a: ArrowMeta, b: ArrowMeta) =>
+      !a.isKnight &&
+      !b.isKnight &&
       Math.abs(a.cx - b.cx) < 0.025 &&
       Math.abs(a.cy - b.cy) < 0.025 &&
       Math.abs(a.lineDist - b.lineDist) < 0.08 &&
       Math.min(a.maxT, b.maxT) - Math.max(a.minT, b.minT) > 0.35;
 
     for (let i = 0; i < n; i++) {
-      if (visited[i] || !metas[i]) continue;
+      if (visited[i] || !metas[i] || metas[i]!.isKnight) continue;
       const component: number[] = [i];
       visited[i] = true;
       for (let q = 0; q < component.length; q++) {
         const cur = metas[component[q]]!;
         for (let j = 0; j < n; j++) {
-          if (visited[j] || !metas[j]) continue;
+          if (visited[j] || !metas[j] || metas[j]!.isKnight) continue;
           if (overlaps(cur, metas[j]!)) {
             visited[j] = true;
             component.push(j);
@@ -331,19 +416,40 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         const refMeta = metas[component[0]]!;
         for (let r = 0; r < k; r++) {
           const arrowIdx = component[r];
-          const arrowLen = metas[arrowIdx]!.len;
           let rawOffset: number;
           if (k === 2) {
-            rawOffset = r === 0 ? -0.25 : 0.25;
+            rawOffset = r === 0 ? -0.11 : 0.11;
           } else if (k === 3) {
-            rawOffset = r === 0 ? -0.32 : r === 1 ? 0 : 0.32;
-          } else if (k === 4) {
-            rawOffset = [-0.42, -0.15, 0.15, 0.42][r];
+            rawOffset = r === 0 ? -0.16 : r === 1 ? 0 : 0.16;
           } else {
-            rawOffset = (r - (k - 1) / 2) * 0.25;
+            rawOffset = (r - (k - 1) / 2) * 0.12;
           }
-          offsets[arrowIdx] = arrowLen < 1.35 ? rawOffset * 0.82 : rawOffset;
+          offsets[arrowIdx] = rawOffset;
           perps[arrowIdx] = { x: refMeta.canonPerpX, y: refMeta.canonPerpY };
+        }
+      }
+    }
+
+    // Group identical knight-jump L-arrows (same from -> to) so they stay crisp L-shapes side-by-side
+    const knightGroups = new Map<string, number[]>();
+    for (let i = 0; i < n; i++) {
+      if (!metas[i]?.isKnight) continue;
+      const key = `${sortedArrows[i].from}->${sortedArrows[i].to}`;
+      const list = knightGroups.get(key) || [];
+      list.push(i);
+      knightGroups.set(key, list);
+    }
+    for (const group of knightGroups.values()) {
+      const k = group.length;
+      if (k < 2) continue;
+      for (let r = 0; r < k; r++) {
+        const idx = group[r];
+        if (k === 2) {
+          knightShifts[idx] = r === 0 ? -0.11 : 0.11;
+        } else if (k === 3) {
+          knightShifts[idx] = r === 0 ? -0.16 : r === 1 ? 0 : 0.16;
+        } else {
+          knightShifts[idx] = (r - (k - 1) / 2) * 0.12;
         }
       }
     }
@@ -351,6 +457,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     return sortedArrows.map((arrow, i) => ({
       arrow,
       curveOffset: offsets[i],
+      knightShift: knightShifts[i],
       canonPerpX: perps[i].x,
       canonPerpY: perps[i].y,
     }));
@@ -360,7 +467,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     arrow: BoardArrow,
     curveOffset = 0,
     canonPerpX = 0,
-    canonPerpY = 1
+    canonPerpY = 1,
+    knightShift = 0
   ) => {
     const start = squareToCoord(arrow.from, orientation);
     const end = squareToCoord(arrow.to, orientation);
@@ -372,11 +480,33 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     const ux = dx / len;
     const uy = dy / len;
     const strokeWidth = arrow.width ?? 0.105;
-    const headLength = Math.max(0.17, strokeWidth * 2.35);
-    const headWidth = Math.max(0.19, strokeWidth * 2.55);
+    const hasHeadLabel = isCompactHeadLabel(arrow);
+    const labelLen = arrow.label ? arrow.label.trim().length : 0;
+    const minHeadLength = hasHeadLabel
+      ? labelLen >= 4
+        ? 0.48
+        : labelLen === 3
+        ? 0.43
+        : labelLen === 2
+        ? 0.37
+        : 0.32
+      : 0.17;
+    const minHeadWidth = hasHeadLabel
+      ? labelLen >= 4
+        ? 0.54
+        : labelLen === 3
+        ? 0.48
+        : labelLen === 2
+        ? 0.42
+        : 0.36
+      : 0.19;
+    const headLength = Math.max(minHeadLength, strokeWidth * 2.35);
+    const headWidth = Math.max(minHeadWidth, strokeWidth * 2.55);
     const startOffset = 0.24;
     const endOffset = 0.1;
-    const isCurved = Math.abs(curveOffset) >= 0.005;
+    const adx = Math.round(Math.abs(dx));
+    const ady = Math.round(Math.abs(dy));
+    const isKnightL = (adx === 2 && ady === 1) || (adx === 1 && ady === 2);
 
     let sx: number;
     let sy: number;
@@ -384,57 +514,62 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     let ey: number;
     let lineEndX: number;
     let lineEndY: number;
+    let tipDirX: number;
+    let tipDirY: number;
     let tipPerpX: number;
     let tipPerpY: number;
-    let scx = 0;
-    let scy = 0;
+    let cornerX = 0;
+    let cornerY = 0;
     let badgeX: number;
     let badgeY: number;
 
-    if (!isCurved) {
-      sx = start.x + ux * startOffset;
-      sy = start.y + uy * startOffset;
-      ex = end.x - ux * endOffset;
-      ey = end.y - uy * endOffset;
+    if (isKnightL) {
+      const cornerBase =
+        adx === 2 ? { x: end.x, y: start.y } : { x: start.x, y: end.y };
+      const u1x = Math.sign(cornerBase.x - start.x);
+      const u1y = Math.sign(cornerBase.y - start.y);
+      const u2x = Math.sign(end.x - cornerBase.x);
+      const u2y = Math.sign(end.y - cornerBase.y);
+
+      const startShiftedX = start.x - u2x * knightShift;
+      const startShiftedY = start.y - u2y * knightShift;
+      cornerX = cornerBase.x - u2x * knightShift + u1x * knightShift;
+      cornerY = cornerBase.y - u2y * knightShift + u1y * knightShift;
+      const endShiftedX = end.x + u1x * knightShift;
+      const endShiftedY = end.y + u1y * knightShift;
+
+      sx = startShiftedX + u1x * startOffset;
+      sy = startShiftedY + u1y * startOffset;
+      ex = endShiftedX - u2x * endOffset;
+      ey = endShiftedY - u2y * endOffset;
+      lineEndX = ex - u2x * (headLength * 0.78);
+      lineEndY = ey - u2y * (headLength * 0.78);
+      tipDirX = u2x;
+      tipDirY = u2y;
+      tipPerpX = -u2y;
+      tipPerpY = u2x;
+      badgeX = sx + (cornerX - sx) * 0.52;
+      badgeY = sy + (cornerY - sy) * 0.52;
+    } else {
+      const shiftX = canonPerpX * curveOffset;
+      const shiftY = canonPerpY * curveOffset;
+      const shiftedStartX = start.x + shiftX;
+      const shiftedStartY = start.y + shiftY;
+      const shiftedEndX = end.x + shiftX;
+      const shiftedEndY = end.y + shiftY;
+
+      sx = shiftedStartX + ux * startOffset;
+      sy = shiftedStartY + uy * startOffset;
+      ex = shiftedEndX - ux * endOffset;
+      ey = shiftedEndY - uy * endOffset;
       lineEndX = ex - ux * (headLength * 0.78);
       lineEndY = ey - uy * (headLength * 0.78);
+      tipDirX = ux;
+      tipDirY = uy;
       tipPerpX = -uy;
       tipPerpY = ux;
       badgeX = sx + (lineEndX - sx) * 0.5;
       badgeY = sy + (lineEndY - sy) * 0.5;
-    } else {
-      const midX = (start.x + end.x) / 2;
-      const midY = (start.y + end.y) / 2;
-      const ctrlX = midX + canonPerpX * (curveOffset * 2);
-      const ctrlY = midY + canonPerpY * (curveOffset * 2);
-
-      const d0x = ctrlX - start.x;
-      const d0y = ctrlY - start.y;
-      const d0Len = Math.hypot(d0x, d0y) || 1;
-      const u0x = d0x / d0Len;
-      const u0y = d0y / d0Len;
-
-      const d1x = end.x - ctrlX;
-      const d1y = end.y - ctrlY;
-      const d1Len = Math.hypot(d1x, d1y) || 1;
-      const u1x = d1x / d1Len;
-      const u1y = d1y / d1Len;
-
-      sx = start.x + u0x * startOffset;
-      sy = start.y + u0y * startOffset;
-      ex = end.x - u1x * endOffset;
-      ey = end.y - u1y * endOffset;
-      lineEndX = ex - u1x * (headLength * 0.78);
-      lineEndY = ey - u1y * (headLength * 0.78);
-      tipPerpX = -u1y;
-      tipPerpY = u1x;
-
-      const peakX = midX + canonPerpX * curveOffset;
-      const peakY = midY + canonPerpY * curveOffset;
-      scx = 2 * peakX - 0.5 * (sx + lineEndX);
-      scy = 2 * peakY - 0.5 * (sy + lineEndY);
-      badgeX = peakX;
-      badgeY = peakY;
     }
 
     const p1x = ex;
@@ -443,6 +578,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     const p2y = lineEndY + tipPerpY * (headWidth / 2);
     const p3x = lineEndX - tipPerpX * (headWidth / 2);
     const p3y = lineEndY - tipPerpY * (headWidth / 2);
+    const headBaseDist = headLength * 0.78;
+    const headCenterX = ex - tipDirX * (headBaseDist * 0.67);
+    const headCenterY = ey - tipDirY * (headBaseDist * 0.67);
 
     return {
       start,
@@ -450,17 +588,22 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       ux,
       uy,
       strokeWidth,
-      isCurved,
+      isKnightL,
       sx,
       sy,
       ex,
       ey,
+      tipDirX,
+      tipDirY,
       lineEndX,
       lineEndY,
-      scx,
-      scy,
+      cornerX,
+      cornerY,
       badgeX,
       badgeY,
+      headCenterX,
+      headCenterY,
+      headWidth,
       p1x,
       p1y,
       p2x,
@@ -475,42 +618,23 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     const pt = getBoardCoordFromPoint(clientX, clientY);
     if (!pt) return null;
     for (let i = curvedArrows.length - 1; i >= 0; i--) {
-      const { arrow, curveOffset, canonPerpX, canonPerpY } = curvedArrows[i];
+      const { arrow, curveOffset, knightShift, canonPerpX, canonPerpY } = curvedArrows[i];
       if (arrow.gpsMultipv === undefined && !arrow.goalText) continue;
-      const geom = getArrowGeometry(arrow, curveOffset, canonPerpX, canonPerpY);
+      const geom = getArrowGeometry(arrow, curveOffset, canonPerpX, canonPerpY, knightShift);
       if (!geom) continue;
       const threshold = Math.max(0.22, geom.strokeWidth + 0.12);
 
-      if (!geom.isCurved) {
-        const hitStartX = geom.start.x + geom.ux * 0.1;
-        const hitStartY = geom.start.y + geom.uy * 0.1;
-        if (distanceToSegment(pt.x, pt.y, hitStartX, hitStartY, geom.ex, geom.ey) <= threshold) {
+      if (geom.isKnightL) {
+        if (
+          distanceToSegment(pt.x, pt.y, geom.sx, geom.sy, geom.cornerX, geom.cornerY) <= threshold ||
+          distanceToSegment(pt.x, pt.y, geom.cornerX, geom.cornerY, geom.ex, geom.ey) <= threshold
+        ) {
           return arrow;
         }
       } else {
-        const tailX = geom.start.x + (geom.sx - geom.start.x) * 0.4;
-        const tailY = geom.start.y + (geom.sy - geom.start.y) * 0.4;
-        if (distanceToSegment(pt.x, pt.y, tailX, tailY, geom.sx, geom.sy) <= threshold) {
-          return arrow;
-        }
-        let prevX = geom.sx;
-        let prevY = geom.sy;
-        const segments = 10;
-        for (let s = 1; s <= segments; s++) {
-          const t = s / segments;
-          const mt = 1 - t;
-          const nx = mt * mt * geom.sx + 2 * mt * t * geom.scx + t * t * geom.lineEndX;
-          const ny = mt * mt * geom.sy + 2 * mt * t * geom.scy + t * t * geom.lineEndY;
-          if (distanceToSegment(pt.x, pt.y, prevX, prevY, nx, ny) <= threshold) {
-            return arrow;
-          }
-          prevX = nx;
-          prevY = ny;
-        }
-        if (
-          distanceToSegment(pt.x, pt.y, geom.lineEndX, geom.lineEndY, geom.ex, geom.ey) <=
-          threshold
-        ) {
+        const hitStartX = geom.sx - geom.ux * 0.14;
+        const hitStartY = geom.sy - geom.uy * 0.14;
+        if (distanceToSegment(pt.x, pt.y, hitStartX, hitStartY, geom.ex, geom.ey) <= threshold) {
           return arrow;
         }
       }
@@ -705,28 +829,35 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const topIsBlack = orientation === 'white';
   const whiteHeightPct = evalData.percent;
 
-  // Render SVG arrow helper with clean shortened shaft (straight or curved) & crisp arrowhead
+  // Render SVG arrow helper with clean shortened shaft (straight, L-shaped knight, or curved) & crisp arrowhead
   const renderArrow = (
     arrow: BoardArrow,
     key: string,
     curveOffset = 0,
     canonPerpX = 0,
-    canonPerpY = 1
+    canonPerpY = 1,
+    knightShift = 0
   ) => {
-    const geom = getArrowGeometry(arrow, curveOffset, canonPerpX, canonPerpY);
+    const geom = getArrowGeometry(arrow, curveOffset, canonPerpX, canonPerpY, knightShift);
     if (!geom) return null;
 
     const {
       strokeWidth,
-      isCurved,
+      isKnightL,
       sx,
       sy,
+      ex,
+      ey,
+      tipDirX,
+      tipDirY,
       lineEndX,
       lineEndY,
-      scx,
-      scy,
+      cornerX,
+      cornerY,
       badgeX,
       badgeY,
+      headCenterX,
+      headCenterY,
       p1x,
       p1y,
       p2x,
@@ -745,37 +876,34 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     const dashArray = arrow.dashed
       ? `0.14 ${(strokeWidth + outlinePad * 2 + 0.085).toFixed(3)}`
       : undefined;
-    const isTrapTextLabel = Boolean(arrow.label && /^trap\b/i.test(arrow.label));
-    const isPrimaryTrapLabel = Boolean(
-      arrow.label && /^trap(?:\s*1|!)?$/i.test(arrow.label)
-    );
-    const isCompactNumberLabel = Boolean(
-      arrow.label &&
-        (arrow.layer === 'vision' ||
-          arrow.layer === 'book' ||
-          isTrapTextLabel ||
-          /^(?:#?\d+|v\d+!?)$/i.test(arrow.label))
-    );
+    const compactHeadLabel = isCompactHeadLabel(arrow);
+    const labelText = arrow.label?.trim() || '';
     const labelWidth = arrow.label ? Math.max(0.56, arrow.label.length * 0.125 + 0.18) : 0.56;
-    const tipFillColor =
-      arrow.color === '#e09648' || arrow.color === '#d98236' || arrow.color === '#d98a36'
-        ? '#ffe0b8'
-        : arrow.layer === 'vision'
-        ? '#fff2bd'
-        : '#ffffff';
-    const curvePathD = isCurved ? `M ${sx} ${sy} Q ${scx} ${scy} ${lineEndX} ${lineEndY}` : '';
+    const headTextColor = getContrastTextColor(arrow.color);
+    const headFontSize =
+      labelText.length >= 4
+        ? 0.095
+        : labelText.length === 3
+        ? 0.108
+        : labelText.length === 2
+        ? 0.124
+        : 0.138;
+    const shaftPathD = isKnightL
+      ? `M ${sx} ${sy} L ${cornerX} ${cornerY} L ${lineEndX} ${lineEndY}`
+      : '';
 
     return (
       <g key={key} style={{ pointerEvents: 'none' }}>
         <g opacity={opacity} style={{ pointerEvents: 'none' }}>
           {/* Unified contrast outline pass (shaft + arrowhead) */}
-          {isCurved ? (
+          {shaftPathD ? (
             <path
-              d={curvePathD}
+              d={shaftPathD}
               fill="none"
               stroke={outlineColor}
               strokeWidth={strokeWidth + outlinePad * 2}
               strokeLinecap="round"
+              strokeLinejoin="round"
               strokeDasharray={dashArray}
             />
           ) : (
@@ -798,13 +926,14 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             strokeLinejoin="round"
           />
           {/* Inner colored fill pass */}
-          {isCurved ? (
+          {shaftPathD ? (
             <path
-              d={curvePathD}
+              d={shaftPathD}
               fill="none"
               stroke={arrow.color}
               strokeWidth={strokeWidth}
               strokeLinecap="round"
+              strokeLinejoin="round"
               strokeDasharray={dashArray}
             />
           ) : (
@@ -820,34 +949,79 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             />
           )}
           <polygon points={`${p1x},${p1y} ${p2x},${p2y} ${p3x},${p3y}`} fill={arrow.color} />
+          {arrow.threatMarker && (
+            <g transform={`translate(${ex + tipDirX * 0.045}, ${ey + tipDirY * 0.045})`}>
+              {arrow.threatMarker === 'undefended' && (
+                <>
+                  <circle cx={0} cy={0} r={0.14} fill={outlineColor} />
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={0.102}
+                    fill={outlineColor}
+                    stroke={arrow.color}
+                    strokeWidth={0.048}
+                  />
+                </>
+              )}
+              {arrow.threatMarker === 'mate' && (
+                <MateBoxGlyph color={arrow.color} outlineColor={outlineColor} />
+              )}
+              {arrow.threatMarker === 'tactical' && (
+                <TacticalStarGlyph color={arrow.color} outlineColor={outlineColor} />
+              )}
+              {arrow.threatMarker === 'space' && (
+                <>
+                  <path
+                    d="M -0.075 0.132 L -0.075 -0.132 M -0.12 0.132 L -0.03 0.132"
+                    fill="none"
+                    stroke={outlineColor}
+                    strokeWidth={0.09}
+                    strokeLinecap="round"
+                  />
+                  <polygon
+                    points="-0.075,-0.128 0.125,-0.056 -0.075,0.016"
+                    fill={outlineColor}
+                    stroke={outlineColor}
+                    strokeWidth={0.058}
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M -0.075 0.132 L -0.075 -0.132 M -0.12 0.132 L -0.03 0.132"
+                    fill="none"
+                    stroke={arrow.color}
+                    strokeWidth={0.04}
+                    strokeLinecap="round"
+                  />
+                  <polygon
+                    points="-0.075,-0.128 0.125,-0.056 -0.075,0.016"
+                    fill={arrow.color}
+                    stroke={arrow.color}
+                    strokeWidth={0.014}
+                    strokeLinejoin="round"
+                  />
+                </>
+              )}
+            </g>
+          )}
         </g>
-        {arrow.label && isCompactNumberLabel && (
+        {arrow.label && compactHeadLabel && (
           <text
-            x={badgeX}
-            y={badgeY}
+            x={headCenterX}
+            y={headCenterY}
             textAnchor="middle"
             dominantBaseline="central"
-            fontSize={
-              isPrimaryTrapLabel
-                ? 0.18
-                : isTrapTextLabel
-                ? 0.142
-                : arrow.label.startsWith('#') || arrow.layer === 'vision' || arrow.layer === 'book'
-                ? 0.215
-                : 0.2
-            }
-            fontWeight={isTrapTextLabel && !isPrimaryTrapLabel ? 700 : 800}
+            fontSize={headFontSize}
+            fontWeight={800}
             fontFamily="'JetBrains Mono', monospace"
-            fill={tipFillColor}
-            stroke="#141311"
-            strokeWidth={isPrimaryTrapLabel ? 0.062 : isTrapTextLabel ? 0.046 : 0.068}
-            strokeLinejoin="round"
-            style={{ paintOrder: 'stroke', pointerEvents: 'none' }}
+            fill={headTextColor}
+            letterSpacing={labelText.length >= 2 ? '-0.01em' : undefined}
+            style={{ pointerEvents: 'none' }}
           >
-            {arrow.label}
+            {labelText}
           </text>
         )}
-        {arrow.label && !isCompactNumberLabel && (
+        {arrow.label && !compactHeadLabel && (
           <g transform={`translate(${badgeX}, ${badgeY})`} style={{ pointerEvents: 'none' }}>
             <rect
               x={-labelWidth / 2}
@@ -965,6 +1139,18 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 : highlights.find((h) => h.square === squareName);
               const isMateSquare = !editMode && Boolean(mateSquares?.includes(squareName));
               const isBestMoveSquare = !editMode && bestMoveSquare === squareName;
+              const mateIconColor =
+                mateSquareColors?.[squareName] ||
+                arrows.find((a) => a.to === squareName && (a.layer === 'threat' || a.layer === 'vision' || a.layer === 'engine'))?.color ||
+                '#1687c9';
+              const bestMoveIconColor =
+                arrows.find(
+                  (a) =>
+                    a.to === squareName &&
+                    (a.layer === 'engine' || a.layer === 'preview') &&
+                    a.priority !== undefined &&
+                    a.priority <= 1
+                )?.color || '#1687c9';
 
               let bgColor = isLight ? palette.light : palette.dark;
               if (isLastMove || isSelected) {
@@ -1000,35 +1186,28 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                     />
                   )}
 
-                  {/* Faded Checkmate Potential Square Box ("kotak buram") */}
+                  {/* Checkmate Potential Icon (Threat # box asset matched to arrow color) */}
                   {isMateSquare && (
-                    <div
-                      className="absolute inset-[3px] rounded-[3px] pointer-events-none z-10"
-                      style={{
-                        backgroundColor: 'rgba(224, 62, 56, 0.16)',
-                        border: '2px solid rgba(248, 113, 113, 0.44)',
-                        boxShadow: 'inset 0 0 10px rgba(224, 62, 56, 0.2)',
-                        filter: 'blur(0.4px)',
-                      }}
-                    />
-                  )}
-
-                  {/* Faded Best Move Potential Star ("bintang buram") */}
-                  {isBestMoveSquare && (
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
                       <svg
-                        viewBox="0 0 24 24"
-                        className="w-[56%] h-[56%] opacity-[0.34]"
-                        style={{ filter: 'blur(0.45px)' }}
+                        viewBox="-0.18 -0.18 0.36 0.36"
+                        className="w-[50%] h-[50%] opacity-[0.4]"
                         aria-hidden="true"
                       >
-                        <path
-                          d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.51L12 17.3l-5.84 3.08 1.11-6.51-4.72-4.6 6.53-.95L12 2.4z"
-                          fill="#f5d05c"
-                          stroke="#f5d05c"
-                          strokeWidth="0.9"
-                          strokeLinejoin="round"
-                        />
+                        <MateBoxGlyph color={mateIconColor} />
+                      </svg>
+                    </div>
+                  )}
+
+                  {/* Best Move Potential Star (Threat star asset matched to best-move arrow color) */}
+                  {isBestMoveSquare && !isMateSquare && (
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
+                      <svg
+                        viewBox="-0.18 -0.18 0.36 0.36"
+                        className="w-[52%] h-[52%] opacity-[0.42]"
+                        aria-hidden="true"
+                      >
+                        <TacticalStarGlyph color={bestMoveIconColor} />
                       </svg>
                     </div>
                   )}
@@ -1064,30 +1243,24 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                     </span>
                   )}
 
-                  {/* Subtle corner markers when piece occupies square */}
+                  {/* Corner markers matching Threat icon assets & arrow styles when piece occupies square */}
                   {isMateSquare && (
-                    <span
-                      className="absolute top-[2px] right-[3px] text-[10px] sm:text-[11px] font-bold leading-none pointer-events-none z-30 opacity-65"
-                      style={{
-                        color: '#fecaca',
-                        textShadow: '0 1px 2px rgba(0,0,0,0.65)',
-                      }}
+                    <svg
+                      viewBox="-0.18 -0.18 0.36 0.36"
+                      className="absolute top-[2px] right-[2px] w-[15px] h-[15px] sm:w-[17px] sm:h-[17px] pointer-events-none z-30 opacity-90"
+                      aria-hidden="true"
                     >
-                      #
-                    </span>
+                      <MateBoxGlyph color={mateIconColor} />
+                    </svg>
                   )}
 
                   {isBestMoveSquare && (
                     <svg
-                      viewBox="0 0 24 24"
-                      className="absolute bottom-[2px] left-[3px] w-[11px] h-[11px] pointer-events-none z-30 opacity-55"
-                      style={{ filter: 'drop-shadow(0 1px 1px rgba(0,0,0,0.65))' }}
+                      viewBox="-0.18 -0.18 0.36 0.36"
+                      className="absolute bottom-[2px] left-[2px] w-[15px] h-[15px] sm:w-[17px] sm:h-[17px] pointer-events-none z-30 opacity-90"
                       aria-hidden="true"
                     >
-                      <path
-                        d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.51L12 17.3l-5.84 3.08 1.11-6.51-4.72-4.6 6.53-.95L12 2.4z"
-                        fill="#f5d05c"
-                      />
+                      <TacticalStarGlyph color={bestMoveIconColor} />
                     </svg>
                   )}
 
@@ -1140,13 +1313,14 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             className="absolute inset-0 w-full h-full pointer-events-none z-30"
             aria-hidden="true"
           >
-            {curvedArrows.map(({ arrow, curveOffset, canonPerpX, canonPerpY }, idx) =>
+            {curvedArrows.map(({ arrow, curveOffset, knightShift, canonPerpX, canonPerpY }, idx) =>
               renderArrow(
                 arrow,
                 `${arrow.layer}-${arrow.from}-${arrow.to}-${idx}`,
                 curveOffset,
                 canonPerpX,
-                canonPerpY
+                canonPerpY,
+                knightShift
               )
             )}
             {rightDragStart &&

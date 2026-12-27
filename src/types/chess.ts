@@ -70,9 +70,13 @@ export interface BoardArrow {
   /** Strategic explanation displayed in the board footer when the user clicks the arrow shaft */
   goalTitle?: string;
   goalText?: string;
+  /** Optional tip marker badge for Threat arrows */
+  threatMarker?: ThreatKind;
 }
 
 export type ThreatSeverity = 'mate' | 'critical' | 'tactical' | 'positional';
+
+export type ThreatKind = 'undefended' | 'mate' | 'tactical' | 'space';
 
 export interface ThreatInfo {
   uci: string;
@@ -83,6 +87,8 @@ export interface ThreatInfo {
   severityLabel: string;
   color: string;
   description: string;
+  /** Visual tip marker category for the Threat arrow */
+  threatKind?: ThreatKind;
   /** Threatening side's mate count if mate threat */
   mateIn?: number;
   /** Evaluated centipawn swing or raw threat score from threatening side's perspective */

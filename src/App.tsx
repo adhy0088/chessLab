@@ -1773,7 +1773,7 @@ export function App() {
       } else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (editMode || reviewQueue) return;
         e.preventDefault();
-        coordInputRef.current?.focus();
+        coordInputRef.current?.focus({ preventScroll: true });
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1852,19 +1852,36 @@ export function App() {
     trapRadar?.bestCandidate,
   ]);
 
-  // Faded checkmate potential square box ("kotak buram")
-  const mateSquares = useMemo<string[]>(() => {
-    if (currentChess.isGameOver()) return [];
-    const squares = new Set<string>();
+  // Checkmate potential squares with color matched to each arrow source
+  const mateSquareInfo = useMemo<{ squares: string[]; colors: Record<string, string> }>(() => {
+    if (currentChess.isGameOver()) return { squares: [], colors: {} };
+    const colorMap: Record<string, string> = {};
+    const addSquare = (sq: string, color: string) => {
+      if (!colorMap[sq]) colorMap[sq] = color;
+    };
 
-    // 1. Immediate mate-in-1 legal moves
-    for (const mv of currentChess.moves({ verbose: true })) {
-      if (mv.san.endsWith('#')) {
-        squares.add(mv.to);
+    // 1. Opponent checkmate threat destination (Threat magenta)
+    if (showThreatArrows && currentThreat?.severity === 'mate' && currentThreat.to) {
+      addSquare(currentThreat.to, currentThreat.color);
+    }
+
+    // 2. Active trap sequence checkmate target square (Trap gold)
+    if (activeTrapContext) {
+      for (const step of activeTrapContext.analysis.gpsSteps) {
+        if (step.san.endsWith('#')) {
+          addSquare(step.to, '#f5b027');
+        }
       }
     }
 
-    // 2. Stockfish mate lines -> final checkmate square
+    // 3. Immediate mate-in-1 legal moves (Engine best-move blue)
+    for (const mv of currentChess.moves({ verbose: true })) {
+      if (mv.san.endsWith('#')) {
+        addSquare(mv.to, '#1687c9');
+      }
+    }
+
+    // 4. Stockfish mate lines -> final checkmate square (Engine blue)
     if (engineEnabled) {
       for (const line of currentEngineLines) {
         if (line.scoreType !== 'mate' || line.pvUci.length === 0) continue;
@@ -1880,7 +1897,7 @@ export function App() {
             });
             if (!mv) break;
             if (replay.isCheckmate()) {
-              squares.add(mv.to);
+              addSquare(mv.to, '#1687c9');
               break;
             }
           } catch {
@@ -1888,26 +1905,12 @@ export function App() {
           }
         }
         if (line.pvUci.length === 1 && Math.abs(line.scoreValue) === 1 && line.pvUci[0].length >= 4) {
-          squares.add(line.pvUci[0].slice(2, 4));
+          addSquare(line.pvUci[0].slice(2, 4), '#1687c9');
         }
       }
     }
 
-    // 3. Opponent checkmate threat destination
-    if (showThreatArrows && currentThreat?.severity === 'mate' && currentThreat.to) {
-      squares.add(currentThreat.to);
-    }
-
-    // 4. Active trap sequence checkmate target square
-    if (activeTrapContext) {
-      for (const step of activeTrapContext.analysis.gpsSteps) {
-        if (step.san.endsWith('#')) {
-          squares.add(step.to);
-        }
-      }
-    }
-
-    return Array.from(squares);
+    return { squares: Object.keys(colorMap), colors: colorMap };
   }, [
     activeTrapContext,
     currentChess,
@@ -1917,6 +1920,8 @@ export function App() {
     engineEnabled,
     showThreatArrows,
   ]);
+  const mateSquares = mateSquareInfo.squares;
+  const mateSquareColors = mateSquareInfo.colors;
 
   // Faded best-move potential star ("bintang buram")
   const bestMoveSquare = useMemo<string | null>(() => {
@@ -2185,10 +2190,10 @@ export function App() {
               color: '#e0a838',
               opacity: isFirst ? 0.88 : 0.74 - progress * 0.28,
               width: isFirst ? 0.145 : 0.068 - progress * 0.022,
-              dashed: true,
+              dashed: false,
               layer: 'vision',
               priority: displayStep,
-              label: showTrapGps ? `Trap ${displayStep}` : 'Trap',
+              label: showTrapGps ? `T${displayStep}` : 'T',
               goalTitle: `${shortTrapName} · Trap ${displayStep} (${s.san})${likelihoodTag}`,
               goalText: activeTrap.conditionSummary,
             });
@@ -2218,10 +2223,10 @@ export function App() {
               color: stepColor,
               opacity: 0.76 - progress * 0.3,
               width: 0.068 - progress * 0.022,
-              dashed: true,
+              dashed: false,
               layer: 'vision',
               priority: displayStep,
-              label: `Trap ${displayStep}`,
+              label: `T${displayStep}`,
               goalTitle: `${shortTrapName} · Trap ${displayStep} (${s.san})${likelihoodTag}`,
               goalText: activeTrap.conditionSummary,
             });
@@ -2231,17 +2236,17 @@ export function App() {
         if (activeTrap.primaryMove && primaryIdx !== null) {
           const primaryColor = activeTrap.condition === 'sprung' ? '#f5b027' : '#e0a838';
           const primaryLabel = hasMultiBottomSteps
-            ? 'Trap 1'
+            ? 'T1'
             : activeTrap.condition === 'sprung'
-            ? 'Trap!'
-            : 'Trap';
+            ? 'T!'
+            : 'T';
           list.push({
             from: activeTrap.primaryMove.from,
             to: activeTrap.primaryMove.to,
             color: primaryColor,
             opacity: 0.97,
             width: activeTrap.condition === 'sprung' ? 0.19 : 0.17,
-            dashed: activeTrap.primaryMove.dashed,
+            dashed: false,
             layer: 'vision',
             priority: primaryIdx,
             label: primaryLabel,
@@ -2384,6 +2389,7 @@ export function App() {
             width: threatWidth,
             layer: 'threat',
             priority: 2,
+            threatMarker: currentThreat.threatKind,
             goalTitle: threatTitle,
             goalText: currentThreat.description,
           });
@@ -2398,6 +2404,7 @@ export function App() {
         width: hoverThreat ? Math.max(threatWidth, 0.13) : threatWidth,
         layer: hoverThreat ? 'preview' : 'threat',
         priority: 1,
+        threatMarker: currentThreat.threatKind,
         label: hoverThreat ? currentThreat.severityLabel : undefined,
         goalTitle: threatTitle,
         goalText: currentThreat.description,
@@ -2768,30 +2775,20 @@ export function App() {
                   nodes={classifiedNodes}
                   rootId="root"
                   currentNodeId={currentNodeId}
-                  fen={currentFen}
-                  disabled={editMode || Boolean(reviewQueue)}
-                  inputRef={coordInputRef}
                   onSelectNode={(id) => {
                     setReviewQueue(null);
                     setCurrentNodeId(id);
                     playChessSound('move', soundEnabled);
                   }}
-                  onPlayMoves={handlePlayMoveSequence}
                 />
                 <AnalysisStatsBar
                   lang={language}
                   stats={mainlineStats}
                   playerSide={orientation}
-                  reviewing={Boolean(reviewQueue)}
-                  reviewProgress={
-                    reviewQueue
-                      ? {
-                          done: Math.min(reviewIndex + 1, reviewQueue.length),
-                          total: reviewQueue.length,
-                        }
-                      : null
-                  }
-                  onStartReview={handleStartReview}
+                  fen={currentFen}
+                  disabled={editMode || Boolean(reviewQueue)}
+                  inputRef={coordInputRef}
+                  onPlayMoves={handlePlayMoveSequence}
                 />
               </div>
 
@@ -2808,6 +2805,7 @@ export function App() {
                 evalBarPosition={evalBarPosition}
                 lastMoveBadge={lastMoveBadge}
                 mateSquares={mateSquares}
+                mateSquareColors={mateSquareColors}
                 bestMoveSquare={bestMoveSquare}
                 onMove={handleMove}
                 onAddUserArrow={handleAddUserArrow}
@@ -2925,7 +2923,7 @@ export function App() {
                       const trapDisplayName = activeFooterPreset.name.split('(')[0].trim();
                       return (
                         <span className="inline-flex items-center gap-1.5 text-[#ffd67a] font-medium whitespace-nowrap">
-                          <span className="w-3 border-t-2 border-dashed border-[#e0a838] inline-block shrink-0" />
+                          <span className="w-3 border-t-2 border-solid border-[#e0a838] inline-block shrink-0" />
                           <span
                             className="truncate max-w-[220px]"
                             title={activeFooterPreset.name}

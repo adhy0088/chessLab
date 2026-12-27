@@ -665,7 +665,7 @@ export function analyzeActiveTrap(params: {
             to: firstStep.to,
             uci: firstStep.uci,
             san: firstStep.san,
-            label: 'Trap!',
+            label: 'T!',
             color: '#f5b027',
             dashed: false,
           }
@@ -782,7 +782,7 @@ export function analyzeActiveTrap(params: {
             ? `Beyond Tolerance (${formatCpDelta(deltaCpFromBest)})`
             : `Lewati Toleransi (${formatCpDelta(deltaCpFromBest)})`;
           primaryColor = '#e07a38';
-          dashed = true;
+          dashed = false;
         }
       }
 
@@ -816,7 +816,7 @@ export function analyzeActiveTrap(params: {
           to: nextMove.to,
           uci: nextMove.uci,
           san: nextMove.san,
-          label: 'Trap',
+          label: 'T',
           color: '#e0a838',
           dashed,
         },
@@ -870,7 +870,7 @@ export function analyzeActiveTrap(params: {
         san: nextMove.san,
         label: en ? 'Bait' : 'Umpan',
         color: '#d98a36',
-        dashed: true,
+        dashed: false,
       },
       gpsSteps,
       gpsSource: 'trap-line',
@@ -972,9 +972,9 @@ export function analyzeActiveTrap(params: {
           to: firstStep.to,
           uci: firstStep.uci,
           san: firstStep.san,
-          label: 'Trap',
+          label: 'T',
           color: isWinning ? '#f5b027' : '#e0a838',
-          dashed: !isWinning && !pickedGoalInaccuracy,
+          dashed: false,
         }
       : undefined,
     gpsSteps,

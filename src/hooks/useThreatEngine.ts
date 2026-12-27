@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Chess, Square } from 'chess.js';
-import type { EngineLine, ThreatInfo, ThreatSeverity } from '../types/chess';
+import type { EngineLine, ThreatInfo, ThreatKind, ThreatSeverity } from '../types/chess';
 import { evalToWinPercent } from '../utils/moveClassification';
 import type { AppLanguage } from '../utils/i18n';
 
@@ -121,6 +121,7 @@ function getDirectCheckThreat(chess: Chess, lang: AppLanguage): ThreatInfo | nul
     severity: 'mate',
     severityLabel: lang === 'en' ? 'Check!' : 'Skak!',
     color: THREAT_COLORS.mate,
+    threatKind: 'tactical',
     description:
       attackers.length > 1
         ? lang === 'en'
@@ -183,6 +184,20 @@ function classifyThreat(
       ? Math.max(0, threatWinAfter - baselineWinForOpponent)
       : Math.max(0, threatWinAfter - 50);
 
+  // Check whether a captured target piece was undefended prior to the threat move
+  let isUndefendedCapture = false;
+  if (moveObj.captured) {
+    const isEnPassant = moveObj.flags.includes('e');
+    const victimSq = (isEnPassant ? `${moveObj.to[0]}${moveObj.from[1]}` : moveObj.to) as Square;
+    chess.undo();
+    isUndefendedCapture = chess.attackers(victimSq, originalTurn).length === 0;
+    chess.move({
+      from: uci.slice(0, 2),
+      to: uci.slice(2, 4),
+      promotion: uci.length === 5 ? uci[4] : undefined,
+    });
+  }
+
   const capturedVal = moveObj.captured ? PIECE_VALUE[moveObj.captured] || 0 : 0;
   const isMateThreat = threatScoreType === 'mate' && threatScoreRaw > 0;
   const givesCheck = chess.inCheck();
@@ -201,6 +216,17 @@ function classifyThreat(
     return null;
   }
 
+  let threatKind: ThreatKind | undefined;
+  if (isMateThreat || chess.isCheckmate()) {
+    threatKind = 'mate';
+  } else if (isUndefendedCapture) {
+    threatKind = 'undefended';
+  } else if (severity === 'critical' || severity === 'tactical') {
+    threatKind = 'tactical';
+  } else {
+    threatKind = 'space';
+  }
+
   let description =
     lang === 'en' ? `Maneuver threat ${moveObj.san}` : `Ancaman manuver ${moveObj.san}`;
   if (chess.isCheckmate()) {
@@ -217,10 +243,13 @@ function classifyThreat(
   } else if (moveObj.captured) {
     const targetName =
       PIECE_NAMES[lang][moveObj.captured] || (lang === 'en' ? 'Piece' : 'Buah');
-    description =
-      lang === 'en'
-        ? `Threatens to capture ${targetName} on ${moveObj.to} (${moveObj.san})`
-        : `Mengancam makan ${targetName} di ${moveObj.to} (${moveObj.san})`;
+    description = isUndefendedCapture
+      ? lang === 'en'
+        ? `Threatens undefended ${targetName} on ${moveObj.to} (${moveObj.san})`
+        : `Mengancam ${targetName} tak terjaga di ${moveObj.to} (${moveObj.san})`
+      : lang === 'en'
+      ? `Threatens to capture ${targetName} on ${moveObj.to} (${moveObj.san})`
+      : `Mengancam makan ${targetName} di ${moveObj.to} (${moveObj.san})`;
   } else if (givesCheck) {
     description =
       lang === 'en'
@@ -239,8 +268,8 @@ function classifyThreat(
   } else {
     description =
       lang === 'en'
-        ? `Positional pressure threat (${moveObj.san})`
-        : `Ancaman tekanan (${moveObj.san})`;
+        ? `Space control threat (${moveObj.san})`
+        : `Ancaman penguasaan ruang (${moveObj.san})`;
   }
 
   return {
@@ -251,6 +280,7 @@ function classifyThreat(
     severity,
     severityLabel: THREAT_LABELS_I18N[lang][severity],
     color: THREAT_COLORS[severity],
+    threatKind,
     description,
     mateIn: isMateThreat ? Math.abs(threatScoreRaw) : undefined,
     scoreCp: threatScoreType === 'cp' ? threatScoreRaw : undefined,

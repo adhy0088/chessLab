@@ -9,7 +9,6 @@ import {
   Pencil,
   RotateCcw,
   Sparkles,
-  Square,
   Zap,
 } from 'lucide-react';
 import { CLASSIFICATION_META, type MainlineAnalysisStats } from '../utils/moveClassification';
@@ -299,125 +298,6 @@ export const BoardArrowToggleBar: React.FC<BoardArrowToggleBarProps> = ({
   );
 };
 
-export interface AnalysisStatsBarProps {
-  stats: MainlineAnalysisStats;
-  playerSide: 'white' | 'black';
-  reviewing: boolean;
-  reviewProgress: { done: number; total: number } | null;
-  lang?: AppLanguage;
-  onStartReview: () => void;
-}
-
-/**
- * Single-row Stockfish accuracy percentage strip placed directly below MoveStrip above the chessboard.
- */
-export const AnalysisStatsBar: React.FC<AnalysisStatsBarProps> = ({
-  stats,
-  playerSide,
-  reviewing,
-  reviewProgress,
-  lang = 'en',
-  onStartReview,
-}) => {
-  const t = TRANSLATIONS[lang];
-  const formatAcc = (v: number | null) => (v === null ? '—' : `${v.toFixed(1)}%`);
-  const activeCounts = playerSide === 'white' ? stats.whiteCounts : stats.blackCounts;
-  const sideLabel = playerSide === 'white' ? t.white : t.black;
-  const sideAnalyzed = Object.values(activeCounts).reduce((sum, count) => sum + count, 0);
-  const sideTotal =
-    playerSide === 'white' ? Math.ceil(stats.totalMoves / 2) : Math.floor(stats.totalMoves / 2);
-
-  return (
-    <div
-      className="mt-1.5 border border-[#383632] bg-[#21201d] rounded-[4px] overflow-hidden"
-      aria-label={t.statsSummaryAria(sideLabel)}
-    >
-      {/* Accuracy Points Row (both sides) */}
-      <div className="px-3 h-8 flex items-center justify-between gap-2 text-xs overflow-hidden">
-        <div className="flex items-center gap-3 min-w-0">
-          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-            <span className="w-2.5 h-2.5 rounded-[2px] bg-[#edeae2] shrink-0" />
-            <span className={playerSide === 'white' ? 'text-[#e5e2dc] font-medium' : 'text-[#9b968e]'}>
-              {t.white}
-            </span>
-            <span className="font-mono font-semibold tabular-nums text-[#f2efe9] inline-block min-w-[44px]">
-              {formatAcc(stats.whiteAccuracy)}
-            </span>
-          </span>
-          <span aria-hidden="true" className="text-[#4a4640]">·</span>
-          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-            <span className="w-2.5 h-2.5 rounded-[2px] bg-[#36332e] border border-[#6e6a62] shrink-0" />
-            <span className={playerSide === 'black' ? 'text-[#e5e2dc] font-medium' : 'text-[#9b968e]'}>
-              {t.black}
-            </span>
-            <span className="font-mono font-semibold tabular-nums text-[#f2efe9] inline-block min-w-[44px]">
-              {formatAcc(stats.blackAccuracy)}
-            </span>
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <span
-            className="hidden sm:inline text-[11px] font-mono tabular-nums text-[#8a857d] whitespace-nowrap"
-            title={t.statsSideTooltip(sideLabel, sideAnalyzed, sideTotal)}
-          >
-            {sideLabel} {sideAnalyzed}/{sideTotal}
-          </span>
-          <button
-            type="button"
-            onClick={onStartReview}
-            disabled={stats.totalMoves === 0 && !reviewing}
-            className={`inline-flex items-center justify-center gap-1 min-w-[68px] px-2 py-0.5 rounded-[3px] text-[11px] font-medium border transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-              reviewing
-                ? 'bg-[#e0a838]/20 border-[#e0a838]/70 text-[#ffd67a]'
-                : 'bg-[#2a2824] border-[#3f3c37] text-[#dcd8d0] hover:text-white hover:bg-[#36332e]'
-            }`}
-            title={reviewing ? t.reviewStopTitle : t.reviewStartTitle}
-          >
-            {reviewing ? (
-              <>
-                <Square className="w-2.5 h-2.5 fill-current" />
-                <span className="font-mono tabular-nums">
-                  {reviewProgress ? `${reviewProgress.done}/${reviewProgress.total}` : t.stop}
-                </span>
-              </>
-            ) : (
-              <>
-                <Sparkles className="w-3 h-3" />
-                <span>{t.review}</span>
-              </>
-            )}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-/** Collect the main line sequence from root following childrenIds[0] */
-function getMainline(nodes: Record<string, MoveNode>, rootId: string): MoveNode[] {
-  const result: MoveNode[] = [];
-  let cursor = nodes[rootId];
-  while (cursor && cursor.childrenIds.length > 0) {
-    const next = nodes[cursor.childrenIds[0]];
-    if (!next) break;
-    result.push(next);
-    cursor = next;
-  }
-  return result;
-}
-
-function collectBranch(nodes: Record<string, MoveNode>, startId: string): MoveNode[] {
-  const result: MoveNode[] = [];
-  let cursor: MoveNode | undefined = nodes[startId];
-  while (cursor) {
-    result.push(cursor);
-    if (cursor.childrenIds.length === 0) break;
-    cursor = nodes[cursor.childrenIds[0]];
-  }
-  return result;
-}
-
 export interface ParsedCoordMove {
   from: string;
   to: string;
@@ -431,12 +311,79 @@ type CoordParseResult =
   | { status: 'illegal'; reason: 'illegal' | 'wrong_turn' }
   | { status: 'execute'; moves: ParsedCoordMove[] };
 
+function stripSanAnnotations(san: string): string {
+  return san.replace(/[+#!?]+$/g, '');
+}
+
+function tryFlexibleSanMove(chess: Chess, rawToken: string): ParsedCoordMove | null {
+  const trimmed = rawToken.trim();
+  if (!trimmed) return null;
+
+  const base = stripSanAnnotations(trimmed);
+  if (!base) return null;
+
+  const normalizedCastling = base
+    .replace(/^[o0]-[o0]-[o0]$/i, 'O-O-O')
+    .replace(/^[o0]-[o0]$/i, 'O-O');
+
+  const legal = chess.moves({ verbose: true });
+
+  // 1. Prefer exact case match (preserves b-pawn vs Bishop distinction when explicitly cased)
+  const exact = legal.find(
+    (m) => m.san === trimmed || stripSanAnnotations(m.san) === normalizedCastling
+  );
+  if (exact) {
+    return {
+      from: exact.from,
+      to: exact.to,
+      promotion: exact.promotion as 'q' | 'r' | 'b' | 'n' | undefined,
+    };
+  }
+
+  // 2. Auto case-insensitive SAN match (nf3, NF3, E4, o-o, e8=q, e8q, bxc4/Bxc4, etc.)
+  const canonicalInput = normalizedCastling.replace(/=/g, '').toLowerCase();
+  const matches = legal.filter(
+    (m) => stripSanAnnotations(m.san).replace(/=/g, '').toLowerCase() === canonicalInput
+  );
+
+  if (matches.length === 1) {
+    const mv = matches[0];
+    return {
+      from: mv.from,
+      to: mv.to,
+      promotion: mv.promotion as 'q' | 'r' | 'b' | 'n' | undefined,
+    };
+  }
+
+  // 3. If both b-pawn capture (bxc4) and Bishop capture (Bxc4) exist, prefer the first character's case
+  if (matches.length > 1) {
+    const firstChar = normalizedCastling[0];
+    const preferred =
+      firstChar === 'B'
+        ? matches.find((m) => m.san[0] === 'B')
+        : firstChar === 'b'
+        ? matches.find((m) => m.san[0] === 'b')
+        : undefined;
+    const picked = preferred ?? matches[0];
+    return {
+      from: picked.from,
+      to: picked.to,
+      promotion: picked.promotion as 'q' | 'r' | 'b' | 'n' | undefined,
+    };
+  }
+
+  return null;
+}
+
 function tryCoordinateToken(
   chess: Chess,
   token: string,
   allowDefaultPromo: boolean
 ): { move?: ParsedCoordMove; needsPromotion?: boolean; wrongTurn?: boolean } {
-  const compact = token.replace(/-/g, '').toLowerCase();
+  const compact = token
+    .replace(/[-=]/g, '')
+    .replace(/[+#!?]+$/g, '')
+    .toLowerCase();
   if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(compact)) {
     return {};
   }
@@ -475,10 +422,14 @@ function parseContinuousMoveInput(
   const trimmed = raw.trim();
   if (!trimmed) return { status: 'empty' };
 
-  const tokens = trimmed.split(/[\s,;]+/).filter(Boolean);
+  const tokens = trimmed
+    .split(/[\s,;]+/)
+    .filter((tok) => Boolean(tok) && !/^\d+\.{1,3}$/.test(tok) && !/^(1-0|0-1|1\/2-1\/2|\*)$/.test(tok));
+
+  if (tokens.length === 0) return { status: 'empty' };
 
   if (tokens.length > 1) {
-    const joined = tokens.join('').replace(/-/g, '').toLowerCase();
+    const joined = tokens.join('').replace(/[-=]/g, '').toLowerCase();
     if (tokens.length === 2 && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(joined)) {
       const singleChess = new Chess(fen);
       const res = tryCoordinateToken(singleChess, joined, submitOnEnter);
@@ -501,9 +452,12 @@ function parseContinuousMoveInput(
           return submitOnEnter ? { status: 'illegal', reason: 'illegal' } : { status: 'incomplete' };
         }
       }
-      const sanTok = tok.replace(/^0-0-0$/i, 'O-O-O').replace(/^0-0$/i, 'O-O');
+      const sanMove = tryFlexibleSanMove(seqChess, tok);
+      if (!sanMove) {
+        return submitOnEnter ? { status: 'illegal', reason: 'illegal' } : { status: 'incomplete' };
+      }
       try {
-        const mv = seqChess.move(sanTok);
+        const mv = seqChess.move(sanMove);
         if (!mv) return submitOnEnter ? { status: 'illegal', reason: 'illegal' } : { status: 'incomplete' };
         seqMoves.push({
           from: mv.from,
@@ -517,9 +471,10 @@ function parseContinuousMoveInput(
     if (seqMoves.length > 0) return { status: 'execute', moves: seqMoves };
   }
 
-  const compact = trimmed.replace(/[\s-]+/g, '').toLowerCase();
+  const singleToken = tokens[0];
+  const compact = singleToken.replace(/[\s-=]+/g, '').toLowerCase();
 
-  // Support pasting concatenated coordinate strings (e.g. "e2e4e7e5g1f3")
+  // Support pasting concatenated coordinate strings (e.g. "e2e4e7e5g1f3" or "E2E4E7E5")
   if (compact.length >= 8 && /^[a-h1-8qrbn]+$/.test(compact)) {
     const seqChess = new Chess(fen);
     const seqMoves: ParsedCoordMove[] = [];
@@ -570,24 +525,10 @@ function parseContinuousMoveInput(
   }
 
   if (submitOnEnter) {
-    const sanCandidate = trimmed.replace(/^0-0-0$/i, 'O-O-O').replace(/^0-0$/i, 'O-O');
-    try {
-      const chess = new Chess(fen);
-      const mv = chess.move(sanCandidate);
-      if (mv) {
-        return {
-          status: 'execute',
-          moves: [
-            {
-              from: mv.from,
-              to: mv.to,
-              promotion: mv.promotion as 'q' | 'r' | 'b' | 'n' | undefined,
-            },
-          ],
-        };
-      }
-    } catch {
-      // ignore invalid SAN
+    const chess = new Chess(fen);
+    const sanMove = tryFlexibleSanMove(chess, singleToken);
+    if (sanMove) {
+      return { status: 'execute', moves: [sanMove] };
     }
     return { status: 'illegal', reason: 'illegal' };
   }
@@ -595,40 +536,33 @@ function parseContinuousMoveInput(
   return { status: 'incomplete' };
 }
 
-interface MoveStripProps {
-  nodes: Record<string, MoveNode>;
-  rootId: string;
-  currentNodeId: string;
+export interface AnalysisStatsBarProps {
+  stats: MainlineAnalysisStats;
+  playerSide: 'white' | 'black';
   fen: string;
   disabled?: boolean;
   lang?: AppLanguage;
   inputRef?: React.RefObject<HTMLInputElement | null>;
-  onSelectNode: (nodeId: string) => void;
   onPlayMoves?: (moves: ParsedCoordMove[]) => boolean;
 }
 
 /**
- * Single-row horizontally scrollable move ribbon placed above the chessboard,
- * paired with a continuous auto-alternating coordinate notation input.
+ * Single-row Stockfish accuracy percentage strip & continuous auto-alternating coordinate input
+ * placed directly below MoveStrip above the chessboard.
  */
-export const MoveStrip: React.FC<MoveStripProps> = ({
-  nodes,
-  rootId,
-  currentNodeId,
+export const AnalysisStatsBar: React.FC<AnalysisStatsBarProps> = ({
+  stats,
+  playerSide,
   fen,
   disabled = false,
   lang = 'en',
   inputRef: externalInputRef,
-  onSelectNode,
   onPlayMoves,
 }) => {
   const t = TRANSLATIONS[lang];
-  const classLabels = CLASSIFICATION_LABELS[lang];
-  const stripRef = useRef<HTMLDivElement>(null);
-  const activeRef = useRef<HTMLButtonElement>(null);
   const internalInputRef = useRef<HTMLInputElement>(null);
   const inputRef = externalInputRef ?? internalInputRef;
-  const mainline = getMainline(nodes, rootId);
+  const scrollBeforeFocusRef = useRef<{ x: number; y: number } | null>(null);
 
   const [coordInput, setCoordInput] = useState<string>('');
   const [inputFocused, setInputFocused] = useState<boolean>(false);
@@ -646,42 +580,9 @@ export const MoveStrip: React.FC<MoveStripProps> = ({
     }
   }, [fen]);
 
-  // Clear stale input error if board position changes externally
   useEffect(() => {
     setInputFeedback('none');
   }, [fen]);
-
-  // Build flat sequence keeping natural reading order anchored to the right edge
-  useEffect(() => {
-    const container = stripRef.current;
-    const el = activeRef.current;
-    if (!container) return;
-
-    if (!el) {
-      container.scrollLeft = container.scrollWidth;
-      return;
-    }
-
-    const containerRect = container.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    const offsetLeft = elRect.left - containerRect.left + container.scrollLeft;
-    const offsetRight = offsetLeft + elRect.width;
-
-    if (offsetLeft < container.scrollLeft + 8) {
-      container.scrollLeft = Math.max(0, offsetLeft - 8);
-    } else if (offsetRight > container.scrollLeft + container.clientWidth - 8) {
-      container.scrollLeft = offsetRight - container.clientWidth + 8;
-    }
-  }, [currentNodeId, mainline.length]);
-
-  // Smooth horizontal wheel scroll on desktop mouse
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    const container = stripRef.current;
-    if (!container || container.scrollWidth <= container.clientWidth) return;
-    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-      container.scrollLeft += e.deltaY;
-    }
-  };
 
   const executeParsedMoves = (moves: ParsedCoordMove[]): boolean => {
     if (!onPlayMoves || moves.length === 0) return false;
@@ -728,6 +629,15 @@ export const MoveStrip: React.FC<MoveStripProps> = ({
   };
 
   const handleCoordKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (
+      e.key === 'ArrowUp' ||
+      e.key === 'ArrowDown' ||
+      e.key === 'PageUp' ||
+      e.key === 'PageDown'
+    ) {
+      e.preventDefault();
+      return;
+    }
     if (e.key === 'Escape') {
       if (coordInput) {
         setCoordInput('');
@@ -737,6 +647,13 @@ export const MoveStrip: React.FC<MoveStripProps> = ({
       }
     }
   };
+
+  const formatAcc = (v: number | null) => (v === null ? '—' : `${v.toFixed(1)}%`);
+  const activeCounts = playerSide === 'white' ? stats.whiteCounts : stats.blackCounts;
+  const sideLabel = playerSide === 'white' ? t.white : t.black;
+  const sideAnalyzed = Object.values(activeCounts).reduce((sum, count) => sum + count, 0);
+  const sideTotal =
+    playerSide === 'white' ? Math.ceil(stats.totalMoves / 2) : Math.floor(stats.totalMoves / 2);
 
   const turnLabel = boardMeta.turn === 'w' ? t.white : t.black;
   const feedbackLabel =
@@ -750,125 +667,260 @@ export const MoveStrip: React.FC<MoveStripProps> = ({
 
   return (
     <div
-      className="h-9 w-full bg-[#1e1d1a] border border-[#383632] rounded-[4px] overflow-hidden flex items-center"
-      aria-label={t.moveListAria}
+      className="mt-1.5 border border-[#383632] bg-[#21201d] rounded-[4px] overflow-hidden"
+      aria-label={t.statsSummaryAria(sideLabel)}
     >
-      <div
-        ref={stripRef}
-        onWheel={handleWheel}
-        onClick={(e) => {
-          if (e.target === e.currentTarget || !(e.target as HTMLElement).closest('button')) {
-            if (!disabled && !boardMeta.gameOver) {
-              inputRef.current?.focus();
-            }
-          }
-        }}
-        className="flex-1 min-w-0 h-full overflow-x-auto overflow-y-hidden flex items-center [scrollbar-width:none] [&::-webkit-scrollbar]:hidden cursor-text"
-      >
-        <div className="flex flex-row items-center justify-end w-max min-w-full px-2 gap-1 h-full">
-          {mainline.length === 0 ? (
-            <span className="text-[11px] text-[#78746d] whitespace-nowrap pr-1">
-              {t.moveStripEmpty}
+      {/* Accuracy Points Row (both sides) + Coordinate Move Input */}
+      <div className="pl-2.5 sm:pl-3 h-9 flex items-center justify-between gap-2 text-xs overflow-hidden">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <span className="w-2.5 h-2.5 rounded-[2px] bg-[#edeae2] shrink-0" />
+            <span className={playerSide === 'white' ? 'text-[#e5e2dc] font-medium' : 'text-[#9b968e]'}>
+              {t.white}
             </span>
-          ) : (
-            mainline.map((node, idx) => {
-              const isActive = node.id === currentNodeId;
-              const moveNum = Math.ceil(node.ply / 2);
-              const showNum = node.ply % 2 === 1;
-              const meta = node.classification ? CLASSIFICATION_META[node.classification] : null;
-              const prefix = showNum ? `${moveNum}.` : idx === 0 ? `${moveNum}...` : '';
+            <span className="font-mono font-semibold tabular-nums text-[#f2efe9] inline-block min-w-[36px] sm:min-w-[44px]">
+              {formatAcc(stats.whiteAccuracy)}
+            </span>
+          </span>
+          <span aria-hidden="true" className="text-[#4a4640]">·</span>
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <span className="w-2.5 h-2.5 rounded-[2px] bg-[#36332e] border border-[#6e6a62] shrink-0" />
+            <span className={playerSide === 'black' ? 'text-[#e5e2dc] font-medium' : 'text-[#9b968e]'}>
+              {t.black}
+            </span>
+            <span className="font-mono font-semibold tabular-nums text-[#f2efe9] inline-block min-w-[36px] sm:min-w-[44px]">
+              {formatAcc(stats.blackAccuracy)}
+            </span>
+          </span>
+        </div>
 
-              return (
-                <button
-                  key={node.id}
-                  ref={isActive ? activeRef : undefined}
-                  type="button"
-                  onClick={() => onSelectNode(node.id)}
-                  title={meta ? classLabels[node.classification!] : undefined}
-                  style={meta ? { borderColor: meta.bgColor } : undefined}
-                  className={`inline-flex items-center gap-1 px-2 h-6 rounded-[3px] border-[1.5px] font-mono text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    meta ? '' : 'border-transparent'
-                  } ${
-                    isActive
-                      ? 'bg-[#366b96] text-white font-semibold'
-                      : 'text-[#dcd8d0] hover:bg-[#2f2d29]'
+        <div className="flex items-center gap-2 h-full shrink-0">
+          <span
+            className="hidden md:inline text-[11px] font-mono tabular-nums text-[#8a857d] whitespace-nowrap"
+            title={t.statsSideTooltip(sideLabel, sideAnalyzed, sideTotal)}
+          >
+            {sideLabel} {sideAnalyzed}/{sideTotal}
+          </span>
+
+          {onPlayMoves && (
+            <form
+              onSubmit={handleCoordSubmit}
+              onClick={() => {
+                if (!disabled && !boardMeta.gameOver) {
+                  inputRef.current?.focus({ preventScroll: true });
+                }
+              }}
+              title={t.coordInputTitle(turnLabel)}
+              className={`h-full flex items-center gap-1.5 px-2.5 border-l border-[#312f2b] bg-[#181714] transition-colors cursor-text ${
+                inputFeedback === 'illegal' || inputFeedback === 'wrong_turn'
+                  ? 'shadow-[inset_0_-2px_0_#d15656] bg-[#241b1b]'
+                  : 'focus-within:bg-[#211f1b] focus-within:shadow-[inset_0_-2px_0_#366b96]'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`w-2.5 h-2.5 rounded-[2px] shrink-0 transition-colors ${
+                  boardMeta.turn === 'w'
+                    ? 'bg-[#edeae2] border border-[#c7c2b8]'
+                    : 'bg-[#2a2824] border border-[#7c776e]'
+                }`}
+              />
+              <input
+                ref={inputRef}
+                type="text"
+                value={coordInput}
+                onChange={handleCoordChange}
+                onKeyDown={handleCoordKeyDown}
+                onMouseDown={(e) => {
+                  if (!inputFocused && !disabled && !boardMeta.gameOver && !coordInput) {
+                    e.preventDefault();
+                    inputRef.current?.focus({ preventScroll: true });
+                  } else {
+                    scrollBeforeFocusRef.current = { x: window.scrollX, y: window.scrollY };
+                  }
+                }}
+                onFocus={() => {
+                  setInputFocused(true);
+                  const saved = scrollBeforeFocusRef.current;
+                  scrollBeforeFocusRef.current = null;
+                  if (saved && (window.scrollX !== saved.x || window.scrollY !== saved.y)) {
+                    window.scrollTo(saved.x, saved.y);
+                  }
+                }}
+                onBlur={() => {
+                  scrollBeforeFocusRef.current = null;
+                  setInputFocused(false);
+                }}
+                disabled={disabled || boardMeta.gameOver}
+                placeholder={boardMeta.gameOver ? t.coordGameOver : t.coordInputPlaceholder}
+                aria-label={t.coordInputAria}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                className={`w-[78px] sm:w-[104px] bg-transparent font-mono text-xs focus:outline-none placeholder:text-[#6f6b64] disabled:opacity-45 disabled:cursor-not-allowed ${
+                  inputFeedback === 'illegal' || inputFeedback === 'wrong_turn'
+                    ? 'text-[#f6a5a5]'
+                    : 'text-[#f2efe9]'
+                }`}
+              />
+              {feedbackLabel ? (
+                <span
+                  className={`text-[10px] font-medium whitespace-nowrap shrink-0 ${
+                    inputFeedback === 'promo' ? 'font-mono text-[#f5cf76]' : 'text-[#f27c7c]'
                   }`}
                 >
-                  {prefix && (
-                    <span className={`text-[11px] tabular-nums ${isActive ? 'text-[#cfe3f5]' : 'text-[#7f7a72]'}`}>
-                      {prefix}
-                    </span>
-                  )}
-                  <span>{node.san}</span>
-                </button>
-              );
-            })
+                  {feedbackLabel}
+                </span>
+              ) : (
+                !coordInput &&
+                !inputFocused &&
+                !disabled &&
+                !boardMeta.gameOver && (
+                  <kbd
+                    aria-hidden="true"
+                    className="hidden sm:inline-flex items-center justify-center px-1 h-4 text-[10px] font-mono text-[#78746d] bg-[#23211d] border border-[#36332e] rounded-[2px] select-none shrink-0"
+                  >
+                    /
+                  </kbd>
+                )
+              )}
+            </form>
           )}
         </div>
       </div>
+    </div>
+  );
+};
 
-      {onPlayMoves && (
-        <form
-          onSubmit={handleCoordSubmit}
-          title={t.coordInputTitle(turnLabel)}
-          className={`shrink-0 h-full flex items-center gap-1.5 px-2.5 border-l border-[#312f2b] bg-[#181714] transition-colors ${
-            inputFeedback === 'illegal' || inputFeedback === 'wrong_turn'
-              ? 'shadow-[inset_0_-2px_0_#d15656] bg-[#241b1b]'
-              : 'focus-within:bg-[#211f1b] focus-within:shadow-[inset_0_-2px_0_#366b96]'
-          }`}
-        >
-          <span
-            aria-hidden="true"
-            className={`w-2.5 h-2.5 rounded-[2px] shrink-0 transition-colors ${
-              boardMeta.turn === 'w'
-                ? 'bg-[#edeae2] border border-[#c7c2b8]'
-                : 'bg-[#2a2824] border border-[#7c776e]'
-            }`}
-          />
-          <input
-            ref={inputRef}
-            type="text"
-            value={coordInput}
-            onChange={handleCoordChange}
-            onKeyDown={handleCoordKeyDown}
-            onFocus={() => setInputFocused(true)}
-            onBlur={() => setInputFocused(false)}
-            disabled={disabled || boardMeta.gameOver}
-            placeholder={boardMeta.gameOver ? t.coordGameOver : t.coordInputPlaceholder}
-            aria-label={t.coordInputAria}
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            className={`w-[86px] sm:w-[104px] bg-transparent font-mono text-xs focus:outline-none placeholder:text-[#6f6b64] disabled:opacity-45 disabled:cursor-not-allowed ${
-              inputFeedback === 'illegal' || inputFeedback === 'wrong_turn'
-                ? 'text-[#f6a5a5]'
-                : 'text-[#f2efe9]'
-            }`}
-          />
-          {feedbackLabel ? (
-            <span
-              className={`text-[10px] font-medium whitespace-nowrap shrink-0 ${
-                inputFeedback === 'promo' ? 'font-mono text-[#f5cf76]' : 'text-[#f27c7c]'
-              }`}
-            >
-              {feedbackLabel}
-            </span>
-          ) : (
-            !coordInput &&
-            !inputFocused &&
-            !disabled &&
-            !boardMeta.gameOver && (
-              <kbd
-                aria-hidden="true"
-                className="hidden sm:inline-flex items-center justify-center px-1 h-4 text-[10px] font-mono text-[#78746d] bg-[#23211d] border border-[#36332e] rounded-[2px] select-none shrink-0"
+/** Collect the main line sequence from root following childrenIds[0] */
+function getMainline(nodes: Record<string, MoveNode>, rootId: string): MoveNode[] {
+  const result: MoveNode[] = [];
+  let cursor = nodes[rootId];
+  while (cursor && cursor.childrenIds.length > 0) {
+    const next = nodes[cursor.childrenIds[0]];
+    if (!next) break;
+    result.push(next);
+    cursor = next;
+  }
+  return result;
+}
+
+function collectBranch(nodes: Record<string, MoveNode>, startId: string): MoveNode[] {
+  const result: MoveNode[] = [];
+  let cursor: MoveNode | undefined = nodes[startId];
+  while (cursor) {
+    result.push(cursor);
+    if (cursor.childrenIds.length === 0) break;
+    cursor = nodes[cursor.childrenIds[0]];
+  }
+  return result;
+}
+
+interface MoveStripProps {
+  nodes: Record<string, MoveNode>;
+  rootId: string;
+  currentNodeId: string;
+  lang?: AppLanguage;
+  onSelectNode: (nodeId: string) => void;
+}
+
+/**
+ * Single-row horizontally scrollable move ribbon placed above the chessboard.
+ * New moves appear from the right and push older moves leftward; scroll never affects the page.
+ */
+export const MoveStrip: React.FC<MoveStripProps> = ({
+  nodes,
+  rootId,
+  currentNodeId,
+  lang = 'en',
+  onSelectNode,
+}) => {
+  const t = TRANSLATIONS[lang];
+  const classLabels = CLASSIFICATION_LABELS[lang];
+  const stripRef = useRef<HTMLDivElement>(null);
+  const activeRef = useRef<HTMLButtonElement>(null);
+  const mainline = getMainline(nodes, rootId);
+
+  // Build flat sequence keeping natural reading order anchored to the right edge
+  useEffect(() => {
+    const container = stripRef.current;
+    const el = activeRef.current;
+    if (!container) return;
+
+    if (!el) {
+      container.scrollLeft = container.scrollWidth;
+      return;
+    }
+
+    const containerRect = container.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    const offsetLeft = elRect.left - containerRect.left + container.scrollLeft;
+    const offsetRight = offsetLeft + elRect.width;
+
+    if (offsetLeft < container.scrollLeft + 8) {
+      container.scrollLeft = Math.max(0, offsetLeft - 8);
+    } else if (offsetRight > container.scrollLeft + container.clientWidth - 8) {
+      container.scrollLeft = offsetRight - container.clientWidth + 8;
+    }
+  }, [currentNodeId, mainline.length]);
+
+  // Smooth horizontal wheel scroll on desktop mouse
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    const container = stripRef.current;
+    if (!container || container.scrollWidth <= container.clientWidth) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      container.scrollLeft += e.deltaY;
+    }
+  };
+
+  return (
+    <div
+      ref={stripRef}
+      onWheel={handleWheel}
+      className="h-9 w-full bg-[#1e1d1a] border border-[#383632] rounded-[4px] overflow-x-auto overflow-y-hidden flex items-center [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      aria-label={t.moveListAria}
+    >
+      <div className="flex flex-row items-center justify-end w-max min-w-full px-2 gap-1 h-full">
+        {mainline.length === 0 ? (
+          <span className="text-[11px] text-[#78746d] whitespace-nowrap pr-1">
+            {t.moveStripEmpty}
+          </span>
+        ) : (
+          mainline.map((node, idx) => {
+            const isActive = node.id === currentNodeId;
+            const moveNum = Math.ceil(node.ply / 2);
+            const showNum = node.ply % 2 === 1;
+            const meta = node.classification ? CLASSIFICATION_META[node.classification] : null;
+            const prefix = showNum ? `${moveNum}.` : idx === 0 ? `${moveNum}...` : '';
+
+            return (
+              <button
+                key={node.id}
+                ref={isActive ? activeRef : undefined}
+                type="button"
+                onClick={() => onSelectNode(node.id)}
+                title={meta ? classLabels[node.classification!] : undefined}
+                style={meta ? { borderColor: meta.bgColor } : undefined}
+                className={`inline-flex items-center gap-1 px-2 h-6 rounded-[3px] border-[1.5px] font-mono text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  meta ? '' : 'border-transparent'
+                } ${
+                  isActive
+                    ? 'bg-[#366b96] text-white font-semibold'
+                    : 'text-[#dcd8d0] hover:bg-[#2f2d29]'
+                }`}
               >
-                /
-              </kbd>
-            )
-          )}
-        </form>
-      )}
+                {prefix && (
+                  <span className={`text-[11px] tabular-nums ${isActive ? 'text-[#cfe3f5]' : 'text-[#7f7a72]'}`}>
+                    {prefix}
+                  </span>
+                )}
+                <span>{node.san}</span>
+              </button>
+            );
+          })
+        )}
+      </div>
     </div>
   );
 };
