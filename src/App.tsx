@@ -2720,11 +2720,11 @@ export function App() {
         </div>
       </header>
 
-      {/* Main 3-Column Analysis Workspace: Board on Left, Engine & Opening Panels on Right */}
-      <main className="flex-1 w-full max-w-[1460px] mx-auto px-3 sm:px-5 lg:px-6 py-4 lg:py-5">
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_336px_272px] xl:grid-cols-[minmax(0,1fr)_368px_296px] gap-4 lg:gap-5 items-start">
-          {/* RIGHT OUTER COLUMN (moved from left): Opening Explorer & Dynamic Book Strategy */}
-          <aside className="order-2 lg:order-3 w-full">
+      {/* Main Responsive Analysis Workspace: 3 columns (Board | Engine+Turn | Book) on lg/xl, 4 columns (Board | Turn | Book | Engine) on 1440px+ */}
+      <main className="flex-1 w-full max-w-[1460px] min-[1440px]:max-w-[1860px] mx-auto px-3 sm:px-5 lg:px-6 py-4 lg:py-5">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_336px_272px] xl:grid-cols-[minmax(0,1fr)_368px_296px] lg:grid-rows-[auto_1fr] min-[1440px]:grid-rows-1 min-[1440px]:grid-cols-[minmax(480px,660px)_minmax(268px,1fr)_264px_312px] 2xl:grid-cols-[minmax(520px,660px)_minmax(280px,1fr)_280px_340px] gap-x-4 gap-y-3 lg:gap-x-5 lg:gap-y-3 min-[1440px]:gap-4 items-start">
+          {/* BOOK COLUMN: Opening Explorer & Dynamic Book Strategy */}
+          <aside className="order-3 lg:order-none lg:col-start-3 lg:row-start-1 lg:row-span-2 min-[1440px]:col-start-3 min-[1440px]:row-span-1 w-full">
             <OpeningPanel
               lang={language}
               mode={leftMode}
@@ -2766,7 +2766,7 @@ export function App() {
           </aside>
 
           {/* LEFT FOCAL ANCHOR: Interactive Chessboard + Eval Bar (+ Inline Position Editor) */}
-          <section className="order-1 lg:order-1 flex flex-col items-center lg:items-start w-full">
+          <section className="order-1 lg:order-none lg:col-start-1 lg:row-start-1 lg:row-span-2 min-[1440px]:row-span-1 flex flex-col items-center lg:items-start w-full">
             <div className="w-full max-w-[660px]">
               {/* Single-row horizontally scrollable move strip (appears right-to-left) */}
               <div className="mb-2">
@@ -2840,37 +2840,41 @@ export function App() {
                   />
                 </div>
               ) : (
-                <>
-                  {/* Navigation Toolbar & Arrow On/Off Toggles directly below the chessboard */}
-                  <div className="mt-2.5 space-y-1.5">
-                    <BoardNavBar
-                      lang={language}
-                      editMode={editMode}
-                      onFlipBoard={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
-                      onResetBoard={handleResetBoard}
-                      onToggleEditMode={handleToggleEditMode}
-                      onPrev={handlePrev}
-                      onNext={handleNext}
-                      onFirst={handleFirst}
-                      onLast={handleLast}
-                    />
-                    <BoardArrowToggleBar
-                      lang={language}
-                      showBookArrows={showBookArrows}
-                      showEngineArrows={showEngineArrows}
-                      showStrategyArrows={showStrategyArrows}
-                      showThreatArrows={showThreatArrows}
-                      showTrapArrows={showTrapArrows}
-                      onToggleBookArrows={() => setShowBookArrows((v) => !v)}
-                      onToggleEngineArrows={() => setShowEngineArrows((v) => !v)}
-                      onToggleStrategyArrows={() => setShowStrategyArrows((v) => !v)}
-                      onToggleThreatArrows={() => setShowThreatArrows((v) => !v)}
-                      onToggleTrapArrows={handleToggleTrapArrows}
-                    />
-                  </div>
+                /* Navigation Toolbar & Arrow On/Off Toggles directly below the chessboard */
+                <div className="mt-2.5 space-y-1.5">
+                  <BoardNavBar
+                    lang={language}
+                    editMode={editMode}
+                    onFlipBoard={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
+                    onResetBoard={handleResetBoard}
+                    onToggleEditMode={handleToggleEditMode}
+                    onPrev={handlePrev}
+                    onNext={handleNext}
+                    onFirst={handleFirst}
+                    onLast={handleLast}
+                  />
+                  <BoardArrowToggleBar
+                    lang={language}
+                    showBookArrows={showBookArrows}
+                    showEngineArrows={showEngineArrows}
+                    showStrategyArrows={showStrategyArrows}
+                    showThreatArrows={showThreatArrows}
+                    showTrapArrows={showTrapArrows}
+                    onToggleBookArrows={() => setShowBookArrows((v) => !v)}
+                    onToggleEngineArrows={() => setShowEngineArrows((v) => !v)}
+                    onToggleStrategyArrows={() => setShowStrategyArrows((v) => !v)}
+                    onToggleThreatArrows={() => setShowThreatArrows((v) => !v)}
+                    onToggleTrapArrows={handleToggleTrapArrows}
+                  />
+                </div>
+              )}
+            </div>
+          </section>
 
+          {!editMode && (
+            <div className="order-2 lg:order-none lg:col-start-2 lg:row-start-2 min-[1440px]:col-start-2 min-[1440px]:row-start-1 w-full max-w-[660px] mx-auto lg:mx-0 lg:max-w-none">
               {/* Compact Board Footer: non-wrapping status row & fixed-height Goal box */}
-              <div className="mt-2 flex flex-col gap-1.5 text-xs text-[#9c978f]">
+              <div className="flex flex-col gap-1.5 text-xs text-[#9c978f]">
                 {/* Row 1: Game status + optional GPS chip (fixed single-line height prevents wrap jump) */}
                 <div className="h-5 flex items-center justify-between gap-2 overflow-hidden">
                   <span
@@ -2996,13 +3000,11 @@ export function App() {
                 onLoadOpening={handleLoadOpening}
                 onPlayUci={handlePlayUci}
               />
-                </>
-              )}
             </div>
-          </section>
+          )}
 
-          {/* RIGHT INNER COLUMN: Stockfish Engine Panel & Branching Move List */}
-          <aside className="order-3 lg:order-2 flex flex-col gap-3.5 w-full lg:h-[680px]">
+          {/* ENGINE COLUMN: Stockfish Engine Panel & Branching Move List */}
+          <aside className="order-4 lg:order-none lg:col-start-2 lg:row-start-1 min-[1440px]:col-start-4 min-[1440px]:row-start-1 flex flex-col gap-3.5 w-full">
             <EnginePanel
               lang={language}
               playerSide={orientation}

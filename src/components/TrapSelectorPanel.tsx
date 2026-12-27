@@ -97,7 +97,7 @@ export const TrapSelectorPanel: React.FC<TrapSelectorPanelProps> = ({
   return (
     <div
       id="trap-selector-panel"
-      className="mt-2 bg-[#262421] border border-[#383632] rounded-[4px] flex flex-col overflow-hidden"
+      className="@container mt-2 bg-[#262421] border border-[#383632] rounded-[4px] flex flex-col overflow-hidden"
     >
       {/* Live Automatic Trap Radar Card (when no trap is manually pinned) */}
       {!targetOpeningId && (
@@ -129,7 +129,7 @@ export const TrapSelectorPanel: React.FC<TrapSelectorPanelProps> = ({
               </button>
             </div>
           ) : trapRadar && trapRadar.candidates.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-1 @[460px]:grid-cols-2 gap-1.5">
               {trapRadar.candidates.slice(0, 4).map((cand) => {
                 const tierBadge =
                   cand.likelihoodTier === 'ready'
@@ -201,7 +201,7 @@ export const TrapSelectorPanel: React.FC<TrapSelectorPanelProps> = ({
 
       {/* Trap Library Search & Filters */}
       <div className="p-2.5 border-b border-[#34322e] space-y-2 bg-[#1f1e1b]">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+        <div className="flex flex-col @[460px]:flex-row @[460px]:items-center gap-2">
           <div className="relative flex-1 min-w-0">
             <Search className="w-3.5 h-3.5 text-[#87827b] absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
@@ -213,7 +213,7 @@ export const TrapSelectorPanel: React.FC<TrapSelectorPanelProps> = ({
             />
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <div className="flex items-center gap-0.5 bg-[#171614] p-0.5 rounded-[3px] border border-[#32302b]">
               {(
                 [
@@ -270,9 +270,9 @@ export const TrapSelectorPanel: React.FC<TrapSelectorPanelProps> = ({
       </div>
 
       {/* Trap Options Grid */}
-      <div className="max-h-[260px] overflow-y-auto p-2 bg-[#23211e]">
+      <div className="max-h-[260px] lg:max-h-[300px] min-[1440px]:max-h-[500px] overflow-y-auto p-2 bg-[#23211e]">
         {filteredTrapPresets.length > 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-1 @[460px]:grid-cols-2 gap-1.5">
             {filteredTrapPresets.map((preset) => {
               const isBookmarked = bookmarkedIds.includes(preset.id);
               const isTarget = targetOpeningId === preset.id;
