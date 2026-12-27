@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Chess, type Square as ChessSquare } from 'chess.js';
 import {
   ChevronFirst,
   ChevronLast,
@@ -417,30 +418,238 @@ function collectBranch(nodes: Record<string, MoveNode>, startId: string): MoveNo
   return result;
 }
 
+export interface ParsedCoordMove {
+  from: string;
+  to: string;
+  promotion?: 'q' | 'r' | 'b' | 'n';
+}
+
+type CoordParseResult =
+  | { status: 'empty' }
+  | { status: 'incomplete' }
+  | { status: 'needs_promotion' }
+  | { status: 'illegal'; reason: 'illegal' | 'wrong_turn' }
+  | { status: 'execute'; moves: ParsedCoordMove[] };
+
+function tryCoordinateToken(
+  chess: Chess,
+  token: string,
+  allowDefaultPromo: boolean
+): { move?: ParsedCoordMove; needsPromotion?: boolean; wrongTurn?: boolean } {
+  const compact = token.replace(/-/g, '').toLowerCase();
+  if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(compact)) {
+    return {};
+  }
+  const from = compact.slice(0, 2);
+  const to = compact.slice(2, 4);
+  const promoChar = compact.length === 5 ? (compact[4] as 'q' | 'r' | 'b' | 'n') : undefined;
+  const legal = chess.moves({ verbose: true }).filter((m) => m.from === from && m.to === to);
+
+  if (legal.length === 0) {
+    const piece = chess.get(from as ChessSquare);
+    return { wrongTurn: Boolean(piece && piece.color !== chess.turn()) };
+  }
+
+  const hasPromo = legal.some((m) => Boolean(m.promotion));
+  if (hasPromo) {
+    if (promoChar) {
+      const matched = legal.find((m) => m.promotion === promoChar);
+      if (matched) return { move: { from, to, promotion: promoChar } };
+      return {};
+    }
+    if (allowDefaultPromo) {
+      return { move: { from, to, promotion: 'q' } };
+    }
+    return { needsPromotion: true };
+  }
+
+  if (promoChar) return {};
+  return { move: { from, to } };
+}
+
+function parseContinuousMoveInput(
+  raw: string,
+  fen: string,
+  submitOnEnter: boolean
+): CoordParseResult {
+  const trimmed = raw.trim();
+  if (!trimmed) return { status: 'empty' };
+
+  const tokens = trimmed.split(/[\s,;]+/).filter(Boolean);
+
+  if (tokens.length > 1) {
+    const joined = tokens.join('').replace(/-/g, '').toLowerCase();
+    if (tokens.length === 2 && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(joined)) {
+      const singleChess = new Chess(fen);
+      const res = tryCoordinateToken(singleChess, joined, submitOnEnter);
+      if (res.move) return { status: 'execute', moves: [res.move] };
+      if (res.needsPromotion) return { status: 'needs_promotion' };
+      return { status: 'illegal', reason: res.wrongTurn ? 'wrong_turn' : 'illegal' };
+    }
+
+    const seqChess = new Chess(fen);
+    const seqMoves: ParsedCoordMove[] = [];
+    for (const tok of tokens) {
+      const coordRes = tryCoordinateToken(seqChess, tok, true);
+      if (coordRes.move) {
+        try {
+          const mv = seqChess.move(coordRes.move);
+          if (!mv) return submitOnEnter ? { status: 'illegal', reason: 'illegal' } : { status: 'incomplete' };
+          seqMoves.push(coordRes.move);
+          continue;
+        } catch {
+          return submitOnEnter ? { status: 'illegal', reason: 'illegal' } : { status: 'incomplete' };
+        }
+      }
+      const sanTok = tok.replace(/^0-0-0$/i, 'O-O-O').replace(/^0-0$/i, 'O-O');
+      try {
+        const mv = seqChess.move(sanTok);
+        if (!mv) return submitOnEnter ? { status: 'illegal', reason: 'illegal' } : { status: 'incomplete' };
+        seqMoves.push({
+          from: mv.from,
+          to: mv.to,
+          promotion: mv.promotion as 'q' | 'r' | 'b' | 'n' | undefined,
+        });
+      } catch {
+        return submitOnEnter ? { status: 'illegal', reason: 'illegal' } : { status: 'incomplete' };
+      }
+    }
+    if (seqMoves.length > 0) return { status: 'execute', moves: seqMoves };
+  }
+
+  const compact = trimmed.replace(/[\s-]+/g, '').toLowerCase();
+
+  // Support pasting concatenated coordinate strings (e.g. "e2e4e7e5g1f3")
+  if (compact.length >= 8 && /^[a-h1-8qrbn]+$/.test(compact)) {
+    const seqChess = new Chess(fen);
+    const seqMoves: ParsedCoordMove[] = [];
+    let idx = 0;
+    while (idx + 4 <= compact.length) {
+      const from = compact.slice(idx, idx + 2);
+      const to = compact.slice(idx + 2, idx + 4);
+      if (!/^[a-h][1-8][a-h][1-8]$/.test(from + to)) break;
+      const legal = seqChess.moves({ verbose: true }).filter((m) => m.from === from && m.to === to);
+      if (legal.length === 0) break;
+      const hasPromo = legal.some((m) => Boolean(m.promotion));
+      if (hasPromo) {
+        const nextChar = compact[idx + 4];
+        if (!nextChar || !'qrbn'.includes(nextChar)) break;
+        const promo = nextChar as 'q' | 'r' | 'b' | 'n';
+        try {
+          seqChess.move({ from, to, promotion: promo });
+          seqMoves.push({ from, to, promotion: promo });
+          idx += 5;
+        } catch {
+          break;
+        }
+      } else {
+        try {
+          seqChess.move({ from, to });
+          seqMoves.push({ from, to });
+          idx += 4;
+        } catch {
+          break;
+        }
+      }
+    }
+    if (idx === compact.length && seqMoves.length > 0) {
+      return { status: 'execute', moves: seqMoves };
+    }
+  }
+
+  if (/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(compact)) {
+    const chess = new Chess(fen);
+    const res = tryCoordinateToken(chess, compact, submitOnEnter);
+    if (res.move) return { status: 'execute', moves: [res.move] };
+    if (res.needsPromotion) return { status: 'needs_promotion' };
+    return { status: 'illegal', reason: res.wrongTurn ? 'wrong_turn' : 'illegal' };
+  }
+
+  if (/^[a-h][1-8][a-h][1-8].$/.test(compact)) {
+    return { status: 'illegal', reason: 'illegal' };
+  }
+
+  if (submitOnEnter) {
+    const sanCandidate = trimmed.replace(/^0-0-0$/i, 'O-O-O').replace(/^0-0$/i, 'O-O');
+    try {
+      const chess = new Chess(fen);
+      const mv = chess.move(sanCandidate);
+      if (mv) {
+        return {
+          status: 'execute',
+          moves: [
+            {
+              from: mv.from,
+              to: mv.to,
+              promotion: mv.promotion as 'q' | 'r' | 'b' | 'n' | undefined,
+            },
+          ],
+        };
+      }
+    } catch {
+      // ignore invalid SAN
+    }
+    return { status: 'illegal', reason: 'illegal' };
+  }
+
+  return { status: 'incomplete' };
+}
+
 interface MoveStripProps {
   nodes: Record<string, MoveNode>;
   rootId: string;
   currentNodeId: string;
+  fen: string;
+  disabled?: boolean;
   lang?: AppLanguage;
+  inputRef?: React.RefObject<HTMLInputElement | null>;
   onSelectNode: (nodeId: string) => void;
+  onPlayMoves?: (moves: ParsedCoordMove[]) => boolean;
 }
 
 /**
- * Single-row horizontally scrollable move ribbon placed above the chessboard.
- * New moves appear from the right and push older moves leftward; scroll never affects the page.
+ * Single-row horizontally scrollable move ribbon placed above the chessboard,
+ * paired with a continuous auto-alternating coordinate notation input.
  */
 export const MoveStrip: React.FC<MoveStripProps> = ({
   nodes,
   rootId,
   currentNodeId,
+  fen,
+  disabled = false,
   lang = 'en',
+  inputRef: externalInputRef,
   onSelectNode,
+  onPlayMoves,
 }) => {
   const t = TRANSLATIONS[lang];
   const classLabels = CLASSIFICATION_LABELS[lang];
   const stripRef = useRef<HTMLDivElement>(null);
   const activeRef = useRef<HTMLButtonElement>(null);
+  const internalInputRef = useRef<HTMLInputElement>(null);
+  const inputRef = externalInputRef ?? internalInputRef;
   const mainline = getMainline(nodes, rootId);
+
+  const [coordInput, setCoordInput] = useState<string>('');
+  const [inputFocused, setInputFocused] = useState<boolean>(false);
+  const [inputFeedback, setInputFeedback] = useState<'none' | 'promo' | 'illegal' | 'wrong_turn'>('none');
+
+  const boardMeta = useMemo(() => {
+    try {
+      const chess = new Chess(fen);
+      return {
+        turn: chess.turn(),
+        gameOver: chess.isGameOver(),
+      };
+    } catch {
+      return { turn: 'w' as const, gameOver: false };
+    }
+  }, [fen]);
+
+  // Clear stale input error if board position changes externally
+  useEffect(() => {
+    setInputFeedback('none');
+  }, [fen]);
 
   // Build flat sequence keeping natural reading order anchored to the right edge
   useEffect(() => {
@@ -474,53 +683,192 @@ export const MoveStrip: React.FC<MoveStripProps> = ({
     }
   };
 
+  const executeParsedMoves = (moves: ParsedCoordMove[]): boolean => {
+    if (!onPlayMoves || moves.length === 0) return false;
+    const ok = onPlayMoves(moves);
+    if (ok) {
+      setCoordInput('');
+      setInputFeedback('none');
+    } else {
+      setInputFeedback('illegal');
+    }
+    return ok;
+  };
+
+  const handleCoordChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const nextVal = e.target.value;
+    setCoordInput(nextVal);
+
+    if (!nextVal.trim()) {
+      setInputFeedback('none');
+      return;
+    }
+
+    const parsed = parseContinuousMoveInput(nextVal, fen, false);
+    if (parsed.status === 'execute') {
+      executeParsedMoves(parsed.moves);
+    } else if (parsed.status === 'needs_promotion') {
+      setInputFeedback('promo');
+    } else if (parsed.status === 'illegal') {
+      setInputFeedback(parsed.reason === 'wrong_turn' ? 'wrong_turn' : 'illegal');
+    } else {
+      setInputFeedback('none');
+    }
+  };
+
+  const handleCoordSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!coordInput.trim()) return;
+    const parsed = parseContinuousMoveInput(coordInput, fen, true);
+    if (parsed.status === 'execute') {
+      executeParsedMoves(parsed.moves);
+    } else if (parsed.status === 'illegal') {
+      setInputFeedback(parsed.reason === 'wrong_turn' ? 'wrong_turn' : 'illegal');
+    }
+  };
+
+  const handleCoordKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      if (coordInput) {
+        setCoordInput('');
+        setInputFeedback('none');
+      } else {
+        inputRef.current?.blur();
+      }
+    }
+  };
+
+  const turnLabel = boardMeta.turn === 'w' ? t.white : t.black;
+  const feedbackLabel =
+    inputFeedback === 'promo'
+      ? t.coordPromoHint
+      : inputFeedback === 'wrong_turn'
+      ? t.coordWrongTurn(turnLabel)
+      : inputFeedback === 'illegal'
+      ? t.coordIllegalMove
+      : null;
+
   return (
     <div
-      ref={stripRef}
-      onWheel={handleWheel}
-      className="h-9 w-full bg-[#1e1d1a] border border-[#383632] rounded-[4px] overflow-x-auto overflow-y-hidden flex items-center [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="h-9 w-full bg-[#1e1d1a] border border-[#383632] rounded-[4px] overflow-hidden flex items-center"
       aria-label={t.moveListAria}
     >
-      <div className="flex flex-row items-center justify-end w-max min-w-full px-2 gap-1 h-full">
-        {mainline.length === 0 ? (
-          <span className="text-[11px] text-[#78746d] whitespace-nowrap pr-1">
-            {t.moveStripEmpty}
-          </span>
-        ) : (
-          mainline.map((node, idx) => {
-            const isActive = node.id === currentNodeId;
-            const moveNum = Math.ceil(node.ply / 2);
-            const showNum = node.ply % 2 === 1;
-            const meta = node.classification ? CLASSIFICATION_META[node.classification] : null;
-            const prefix = showNum ? `${moveNum}.` : idx === 0 ? `${moveNum}...` : '';
+      <div
+        ref={stripRef}
+        onWheel={handleWheel}
+        onClick={(e) => {
+          if (e.target === e.currentTarget || !(e.target as HTMLElement).closest('button')) {
+            if (!disabled && !boardMeta.gameOver) {
+              inputRef.current?.focus();
+            }
+          }
+        }}
+        className="flex-1 min-w-0 h-full overflow-x-auto overflow-y-hidden flex items-center [scrollbar-width:none] [&::-webkit-scrollbar]:hidden cursor-text"
+      >
+        <div className="flex flex-row items-center justify-end w-max min-w-full px-2 gap-1 h-full">
+          {mainline.length === 0 ? (
+            <span className="text-[11px] text-[#78746d] whitespace-nowrap pr-1">
+              {t.moveStripEmpty}
+            </span>
+          ) : (
+            mainline.map((node, idx) => {
+              const isActive = node.id === currentNodeId;
+              const moveNum = Math.ceil(node.ply / 2);
+              const showNum = node.ply % 2 === 1;
+              const meta = node.classification ? CLASSIFICATION_META[node.classification] : null;
+              const prefix = showNum ? `${moveNum}.` : idx === 0 ? `${moveNum}...` : '';
 
-            return (
-              <button
-                key={node.id}
-                ref={isActive ? activeRef : undefined}
-                type="button"
-                onClick={() => onSelectNode(node.id)}
-                title={meta ? classLabels[node.classification!] : undefined}
-                style={meta ? { borderColor: meta.bgColor } : undefined}
-                className={`inline-flex items-center gap-1 px-2 h-6 rounded-[3px] border-[1.5px] font-mono text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  meta ? '' : 'border-transparent'
-                } ${
-                  isActive
-                    ? 'bg-[#366b96] text-white font-semibold'
-                    : 'text-[#dcd8d0] hover:bg-[#2f2d29]'
-                }`}
-              >
-                {prefix && (
-                  <span className={`text-[11px] tabular-nums ${isActive ? 'text-[#cfe3f5]' : 'text-[#7f7a72]'}`}>
-                    {prefix}
-                  </span>
-                )}
-                <span>{node.san}</span>
-              </button>
-            );
-          })
-        )}
+              return (
+                <button
+                  key={node.id}
+                  ref={isActive ? activeRef : undefined}
+                  type="button"
+                  onClick={() => onSelectNode(node.id)}
+                  title={meta ? classLabels[node.classification!] : undefined}
+                  style={meta ? { borderColor: meta.bgColor } : undefined}
+                  className={`inline-flex items-center gap-1 px-2 h-6 rounded-[3px] border-[1.5px] font-mono text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    meta ? '' : 'border-transparent'
+                  } ${
+                    isActive
+                      ? 'bg-[#366b96] text-white font-semibold'
+                      : 'text-[#dcd8d0] hover:bg-[#2f2d29]'
+                  }`}
+                >
+                  {prefix && (
+                    <span className={`text-[11px] tabular-nums ${isActive ? 'text-[#cfe3f5]' : 'text-[#7f7a72]'}`}>
+                      {prefix}
+                    </span>
+                  )}
+                  <span>{node.san}</span>
+                </button>
+              );
+            })
+          )}
+        </div>
       </div>
+
+      {onPlayMoves && (
+        <form
+          onSubmit={handleCoordSubmit}
+          title={t.coordInputTitle(turnLabel)}
+          className={`shrink-0 h-full flex items-center gap-1.5 px-2.5 border-l border-[#312f2b] bg-[#181714] transition-colors ${
+            inputFeedback === 'illegal' || inputFeedback === 'wrong_turn'
+              ? 'shadow-[inset_0_-2px_0_#d15656] bg-[#241b1b]'
+              : 'focus-within:bg-[#211f1b] focus-within:shadow-[inset_0_-2px_0_#366b96]'
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`w-2.5 h-2.5 rounded-[2px] shrink-0 transition-colors ${
+              boardMeta.turn === 'w'
+                ? 'bg-[#edeae2] border border-[#c7c2b8]'
+                : 'bg-[#2a2824] border border-[#7c776e]'
+            }`}
+          />
+          <input
+            ref={inputRef}
+            type="text"
+            value={coordInput}
+            onChange={handleCoordChange}
+            onKeyDown={handleCoordKeyDown}
+            onFocus={() => setInputFocused(true)}
+            onBlur={() => setInputFocused(false)}
+            disabled={disabled || boardMeta.gameOver}
+            placeholder={boardMeta.gameOver ? t.coordGameOver : t.coordInputPlaceholder}
+            aria-label={t.coordInputAria}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            className={`w-[86px] sm:w-[104px] bg-transparent font-mono text-xs focus:outline-none placeholder:text-[#6f6b64] disabled:opacity-45 disabled:cursor-not-allowed ${
+              inputFeedback === 'illegal' || inputFeedback === 'wrong_turn'
+                ? 'text-[#f6a5a5]'
+                : 'text-[#f2efe9]'
+            }`}
+          />
+          {feedbackLabel ? (
+            <span
+              className={`text-[10px] font-medium whitespace-nowrap shrink-0 ${
+                inputFeedback === 'promo' ? 'font-mono text-[#f5cf76]' : 'text-[#f27c7c]'
+              }`}
+            >
+              {feedbackLabel}
+            </span>
+          ) : (
+            !coordInput &&
+            !inputFocused &&
+            !disabled &&
+            !boardMeta.gameOver && (
+              <kbd
+                aria-hidden="true"
+                className="hidden sm:inline-flex items-center justify-center px-1 h-4 text-[10px] font-mono text-[#78746d] bg-[#23211d] border border-[#36332e] rounded-[2px] select-none shrink-0"
+              >
+                /
+              </kbd>
+            )
+          )}
+        </form>
+      )}
     </div>
   );
 };

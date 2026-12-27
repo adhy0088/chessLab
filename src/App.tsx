@@ -12,6 +12,7 @@ import {
   MoveListPanel,
   MoveStrip,
   type ActiveMoveSummary,
+  type ParsedCoordMove,
 } from './components/MoveListPanel';
 import { DonateModal } from './components/DonateModal';
 import { PgnFenModal } from './components/PgnFenModal';
@@ -329,6 +330,7 @@ export function App() {
   const [donateModalOpen, setDonateModalOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const settingsMenuRef = useRef<HTMLDivElement>(null);
+  const coordInputRef = useRef<HTMLInputElement>(null);
 
   // Position editor state (edit pieces & set White/Black turn)
   const [editMode, setEditMode] = useState<boolean>(false);
@@ -1344,6 +1346,73 @@ export function App() {
     [handleMove]
   );
 
+  const handlePlayMoveSequence = useCallback(
+    (moves: ParsedCoordMove[]): boolean => {
+      if (moves.length === 0) return false;
+      if (moves.length === 1) {
+        return handleMove(moves[0].from, moves[0].to, moves[0].promotion);
+      }
+
+      const nextNodes: Record<string, MoveNode> = { ...nodes };
+      let activeNode = nextNodes[currentNode.id];
+      if (!activeNode) return false;
+      let idCounter = nextIdCounter;
+      let lastChess: Chess | null = null;
+      let lastResult: ReturnType<Chess['move']> | null = null;
+
+      for (const mv of moves) {
+        const chess = new Chess(activeNode.fen);
+        let result;
+        try {
+          result = chess.move({ from: mv.from, to: mv.to, promotion: mv.promotion });
+        } catch {
+          return false;
+        }
+        if (!result) return false;
+
+        const uci = result.from + result.to + (result.promotion || '');
+        const existingChildId = activeNode.childrenIds.find((cid) => nextNodes[cid]?.uci === uci);
+
+        if (existingChildId && nextNodes[existingChildId]) {
+          activeNode = nextNodes[existingChildId];
+        } else {
+          const newId = `m${idCounter++}`;
+          const parentBook = lookupOpeningBook(activeNode.fen);
+          const isBookMove = parentBook.candidates.some((c) => c.uci === uci);
+          const newNode: MoveNode = {
+            id: newId,
+            fen: chess.fen(),
+            san: result.san,
+            uci,
+            ply: activeNode.ply + 1,
+            parentId: activeNode.id,
+            childrenIds: [],
+            isBookMove,
+          };
+          nextNodes[activeNode.id] = {
+            ...activeNode,
+            childrenIds: [...activeNode.childrenIds, newId],
+          };
+          nextNodes[newId] = newNode;
+          activeNode = newNode;
+        }
+        lastChess = chess;
+        lastResult = result;
+      }
+
+      setNodes(nextNodes);
+      setNextIdCounter(idCounter);
+      setCurrentNodeId(activeNode.id);
+      setUserArrows([]);
+      setHighlights([]);
+      if (lastChess && lastResult) {
+        playSoundForMove(lastChess, lastResult.flags, Boolean(lastResult.promotion));
+      }
+      return true;
+    },
+    [currentNode.id, handleMove, nextIdCounter, nodes, playSoundForMove]
+  );
+
   const handleLoadOpening = useCallback(
     (preset: OpeningPreset) => {
       const chess = new Chess();
@@ -1701,11 +1770,15 @@ export function App() {
       } else if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
         setOrientation((o) => (o === 'white' ? 'black' : 'white'));
+      } else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (editMode || reviewQueue) return;
+        e.preventDefault();
+        coordInputRef.current?.focus();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [donateModalOpen, editMode, handleFirst, handleLast, handleNext, handlePrev, pgnModalOpen]);
+  }, [donateModalOpen, editMode, handleFirst, handleLast, handleNext, handlePrev, pgnModalOpen, reviewQueue]);
 
   // User right-click arrows & highlights
   const handleAddUserArrow = useCallback((from: string, to: string, color: HighlightColor) => {
@@ -2695,11 +2768,15 @@ export function App() {
                   nodes={classifiedNodes}
                   rootId="root"
                   currentNodeId={currentNodeId}
+                  fen={currentFen}
+                  disabled={editMode || Boolean(reviewQueue)}
+                  inputRef={coordInputRef}
                   onSelectNode={(id) => {
                     setReviewQueue(null);
                     setCurrentNodeId(id);
                     playChessSound('move', soundEnabled);
                   }}
+                  onPlayMoves={handlePlayMoveSequence}
                 />
                 <AnalysisStatsBar
                   lang={language}

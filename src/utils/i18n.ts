@@ -120,6 +120,13 @@ export interface Translations {
   // Move strip & Stats
   moveStripEmpty: string;
   moveListAria: string;
+  coordInputPlaceholder: string;
+  coordInputAria: string;
+  coordInputTitle: (turnLabel: string) => string;
+  coordPromoHint: string;
+  coordIllegalMove: string;
+  coordWrongTurn: (turnLabel: string) => string;
+  coordGameOver: string;
   altVariations: string;
   review: string;
   stop: string;
@@ -371,6 +378,14 @@ export const TRANSLATIONS: Record<AppLanguage, Translations> = {
     resetBoard: 'Reset to start position',
     moveStripEmpty: 'Moves appear right-to-left here',
     moveListAria: 'Move list',
+    coordInputPlaceholder: 'Type e2e4…',
+    coordInputAria: 'Type coordinate move notation (auto-alternating turns)',
+    coordInputTitle: (turnLabel) =>
+      `Type coordinate notation (e.g. e2e4, e7e5, g1f3) — ${turnLabel}'s turn alternates automatically (press / to focus)`,
+    coordPromoHint: '+q/r/b/n',
+    coordIllegalMove: 'Illegal',
+    coordWrongTurn: (turnLabel) => `${turnLabel}'s turn`,
+    coordGameOver: 'Game over',
     altVariations: 'Alternative variations',
     review: 'Review',
     stop: 'Stop',
@@ -622,6 +637,14 @@ export const TRANSLATIONS: Record<AppLanguage, Translations> = {
     resetBoard: 'Ulang dari posisi awal',
     moveStripEmpty: 'Langkah akan muncul dari kanan ke kiri di sini',
     moveListAria: 'Daftar langkah',
+    coordInputPlaceholder: 'Ketik e2e4…',
+    coordInputAria: 'Ketik notasi koordinat langkah (giliran bergantian otomatis)',
+    coordInputTitle: (turnLabel) =>
+      `Ketik notasi koordinat (mis. e2e4, e7e5, g1f3) — giliran ${turnLabel} bergantian otomatis (tekan / untuk fokus)`,
+    coordPromoHint: '+q/r/b/n',
+    coordIllegalMove: 'Tidak sah',
+    coordWrongTurn: (turnLabel) => `Giliran ${turnLabel}`,
+    coordGameOver: 'Selesai',
     altVariations: 'Variasi alternatif',
     review: 'Tinjau',
     stop: 'Henti',
