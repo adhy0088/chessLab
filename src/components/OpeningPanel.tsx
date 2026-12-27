@@ -1,10 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bookmark,
   BookmarkCheck,
   BookOpen,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -152,50 +151,6 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
   const [goalsExpanded, setGoalsExpanded] = useState(true);
   const [trapGoalsExpanded, setTrapGoalsExpanded] = useState(true);
 
-  // Quick book search picker inside the top header div
-  const [bookPickerQuery, setBookPickerQuery] = useState('');
-  const [bookPickerOpen, setBookPickerOpen] = useState(false);
-  const bookPickerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!bookPickerOpen) return;
-    const onMouseDown = (e: MouseEvent) => {
-      if (bookPickerRef.current && !bookPickerRef.current.contains(e.target as Node)) {
-        setBookPickerOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setBookPickerOpen(false);
-    };
-    window.addEventListener('mousedown', onMouseDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', onMouseDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [bookPickerOpen]);
-
-  const quickBookMatches = useMemo(() => {
-    const q = bookPickerQuery.trim().toLowerCase();
-    const list = OPENING_PRESETS.filter((p) => {
-      if (!q) return true;
-      return (
-        p.name.toLowerCase().includes(q) ||
-        p.eco.toLowerCase().includes(q) ||
-        p.description.toLowerCase().includes(q) ||
-        Boolean(p.descriptionEn && p.descriptionEn.toLowerCase().includes(q))
-      );
-    });
-    return [...list].sort((a, b) => {
-      const idxA = bookmarkedIds.indexOf(a.id);
-      const idxB = bookmarkedIds.indexOf(b.id);
-      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
-      if (idxA !== -1) return -1;
-      if (idxB !== -1) return 1;
-      return 0;
-    });
-  }, [bookPickerQuery, bookmarkedIds]);
-
   // All non-trap Openings & Gambits live in Tab Book
   const allOpeningAndGambitPresets = useMemo(
     () => OPENING_PRESETS.filter((p) => !p.isTrap),
@@ -237,146 +192,6 @@ export const OpeningPanel: React.FC<OpeningPanelProps> = ({
 
   return (
     <div className="bg-[#262421] border border-[#383632] rounded-[4px] flex flex-col overflow-hidden h-[580px] lg:h-[680px]">
-      {/* Current Opening Header & Searchable Book Selector */}
-      <div
-        ref={bookPickerRef}
-        className="relative px-3.5 py-2.5 border-b border-[#383632] bg-[#21201d] space-y-1.5"
-      >
-        <div className="flex items-center justify-between gap-2 text-[11px] text-[#9b968e]">
-          <span>
-            {bookInfo.eco ? `${bookInfo.eco} · ` : ''}
-            {strategy.phase}
-          </span>
-          <span className={bookInfo.inBook ? 'text-[#c2c7cc]' : 'text-[#847f78]'}>
-            {bookInfo.inBook ? t.inBook : t.outOfBook}
-          </span>
-        </div>
-
-        <div className="flex items-center justify-between gap-1.5">
-          <h2 className="text-sm font-semibold text-[#f0ede7] leading-snug truncate">
-            {targetOpeningStatus ? targetOpeningStatus.preset.name : bookInfo.openingName}
-          </h2>
-          {targetOpeningStatus && (
-            <button
-              type="button"
-              onClick={() => {
-                onSelectTargetOpening(null);
-                setBookPickerQuery('');
-              }}
-              className="p-0.5 text-[#9b968e] hover:text-white rounded-[2px] hover:bg-[#35322d] transition-colors cursor-pointer shrink-0"
-              title={t.allBooksOption}
-              aria-label={t.allBooksOption}
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-
-        {/* Inline searchable Book selector */}
-        <div className="relative">
-          <Search className="w-3 h-3 text-[#87827b] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={bookPickerQuery}
-            onFocus={() => setBookPickerOpen(true)}
-            onChange={(e) => {
-              setBookPickerQuery(e.target.value);
-              setBookPickerOpen(true);
-            }}
-            placeholder={
-              targetOpeningStatus
-                ? `${t.selectedBookTag}: ${targetOpeningStatus.preset.name.split('—')[0].trim()}`
-                : t.headerBookSearchPlaceholder
-            }
-            className="w-full bg-[#171614] border border-[#3a3733] rounded-[3px] pl-6 pr-6 py-1 text-[11px] text-[#e5e2dc] placeholder:text-[#7c776f] focus:outline-none focus:border-[#e0a838]"
-          />
-          {bookPickerQuery && (
-            <button
-              type="button"
-              onClick={() => setBookPickerQuery('')}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#87827b] hover:text-white cursor-pointer"
-              aria-label={t.cancel}
-            >
-              <X className="w-3 h-3" />
-            </button>
-          )}
-        </div>
-
-        {bookPickerOpen && (
-          <div className="absolute left-0 right-0 top-full z-30 bg-[#1c1b18] border-b border-x border-[#4a463e] shadow-[0_12px_28px_rgba(0,0,0,0.6)] max-h-60 overflow-y-auto divide-y divide-[#2c2a26]">
-            {!bookPickerQuery.trim() && (
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectTargetOpening(null);
-                  setBookPickerOpen(false);
-                }}
-                className={`w-full px-3 py-1.5 text-left text-[11px] flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                  !targetOpeningStatus
-                    ? 'bg-[#2a2824] text-[#ffd67a] font-medium'
-                    : 'text-[#bdb8b0] hover:bg-[#282622] hover:text-white'
-                }`}
-              >
-                <span>{t.allBooksOption}</span>
-                {!targetOpeningStatus && <Check className="w-3 h-3 shrink-0" />}
-              </button>
-            )}
-            {quickBookMatches.map((preset) => {
-              const isActive = targetOpeningStatus?.preset.id === preset.id;
-              const isSaved = bookmarkedIds.includes(preset.id);
-              const lvl = preset.isTrap ? getTrapLevelMeta(preset.trapLevel, t) : null;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectTargetOpening(preset);
-                    setBookPickerQuery('');
-                    setBookPickerOpen(false);
-                  }}
-                  className={`w-full px-3 py-1.5 text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
-                    isActive
-                      ? 'bg-[#332b1c] text-[#ffd67a]'
-                      : 'text-[#dedad2] hover:bg-[#2a2824]'
-                  }`}
-                >
-                  <div className="min-w-0 flex items-center gap-1.5">
-                    {isSaved && <BookmarkCheck className="w-3 h-3 text-[#e8b84f] shrink-0" />}
-                    {preset.isTrap ? (
-                      <Zap className="w-3 h-3 text-[#f5b027] shrink-0" />
-                    ) : isPresetGambit(preset) ? (
-                      <Flame className="w-3 h-3 text-[#f29f46] shrink-0" />
-                    ) : null}
-                    <span className="text-[11px] font-medium truncate">{preset.name}</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {lvl && (
-                      <span className={`px-1 py-0.2 rounded-[2px] border text-[9px] font-medium ${lvl.badgeClass}`}>
-                        {lvl.label}
-                      </span>
-                    )}
-                    <span className="text-[10px] font-mono text-[#8e8981]">
-                      {preset.eco} ·{' '}
-                      {preset.side === 'both'
-                        ? t.sideBothShort
-                        : preset.side === 'white'
-                        ? t.white
-                        : t.black}
-                    </span>
-                    {isActive && <Check className="w-3 h-3 text-[#e8b84f]" />}
-                  </div>
-                </button>
-              );
-            })}
-            {quickBookMatches.length === 0 && (
-              <div className="px-3 py-2.5 text-[11px] text-[#87827b]">
-                {t.emptyMatchingOpenings}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
       {/* Active Target Trap Vision + Engine Analysis OR Standard Target Opening */}
       {targetOpeningStatus && targetOpeningStatus.preset.isTrap && trapAnalysis ? (
         <div

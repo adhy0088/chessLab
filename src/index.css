@@ -17,6 +17,7 @@
     background-color: #161512;
     color: #e5e2dc;
     overflow-x: hidden;
+    overflow-anchor: none;
   }
 
   /* Custom subtle scrollbars matching Lichess dark theme */

@@ -97,7 +97,7 @@ export const TrapSelectorPanel: React.FC<TrapSelectorPanelProps> = ({
   return (
     <div
       id="trap-selector-panel"
-      className="@container mt-2 bg-[#262421] border border-[#383632] rounded-[4px] flex flex-col overflow-hidden"
+      className="@container bg-[#262421] border border-[#383632] rounded-[4px] flex flex-col overflow-hidden"
     >
       {/* Live Automatic Trap Radar Card (when no trap is manually pinned) */}
       {!targetOpeningId && (

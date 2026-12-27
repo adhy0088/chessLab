@@ -563,10 +563,42 @@ export const AnalysisStatsBar: React.FC<AnalysisStatsBarProps> = ({
   const internalInputRef = useRef<HTMLInputElement>(null);
   const inputRef = externalInputRef ?? internalInputRef;
   const scrollBeforeFocusRef = useRef<{ x: number; y: number } | null>(null);
+  const scrollRestoreRafRef = useRef<number | null>(null);
 
   const [coordInput, setCoordInput] = useState<string>('');
   const [inputFocused, setInputFocused] = useState<boolean>(false);
   const [inputFeedback, setInputFeedback] = useState<'none' | 'promo' | 'illegal' | 'wrong_turn'>('none');
+
+  useEffect(() => {
+    const cancelRestore = () => {
+      if (scrollRestoreRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRestoreRafRef.current);
+        scrollRestoreRafRef.current = null;
+      }
+    };
+    window.addEventListener('wheel', cancelRestore, { passive: true });
+    window.addEventListener('touchmove', cancelRestore, { passive: true });
+    return () => {
+      cancelRestore();
+      window.removeEventListener('wheel', cancelRestore);
+      window.removeEventListener('touchmove', cancelRestore);
+    };
+  }, []);
+
+  const restoreScrollPosition = (x: number, y: number) => {
+    if (window.scrollX !== x || window.scrollY !== y) {
+      window.scrollTo({ left: x, top: y, behavior: 'instant' as ScrollBehavior });
+    }
+    if (scrollRestoreRafRef.current !== null) {
+      window.cancelAnimationFrame(scrollRestoreRafRef.current);
+    }
+    scrollRestoreRafRef.current = window.requestAnimationFrame(() => {
+      scrollRestoreRafRef.current = null;
+      if (window.scrollX !== x || window.scrollY !== y) {
+        window.scrollTo({ left: x, top: y, behavior: 'instant' as ScrollBehavior });
+      }
+    });
+  };
 
   const boardMeta = useMemo(() => {
     try {
@@ -586,6 +618,8 @@ export const AnalysisStatsBar: React.FC<AnalysisStatsBarProps> = ({
 
   const executeParsedMoves = (moves: ParsedCoordMove[]): boolean => {
     if (!onPlayMoves || moves.length === 0) return false;
+    const sx = window.scrollX;
+    const sy = window.scrollY;
     const ok = onPlayMoves(moves);
     if (ok) {
       setCoordInput('');
@@ -593,15 +627,34 @@ export const AnalysisStatsBar: React.FC<AnalysisStatsBarProps> = ({
     } else {
       setInputFeedback('illegal');
     }
+    restoreScrollPosition(sx, sy);
     return ok;
   };
 
+  const submitCoordInput = () => {
+    if (!coordInput.trim()) return;
+    const sx = window.scrollX;
+    const sy = window.scrollY;
+    const parsed = parseContinuousMoveInput(coordInput, fen, true);
+    if (parsed.status === 'execute') {
+      executeParsedMoves(parsed.moves);
+    } else if (parsed.status === 'illegal') {
+      setInputFeedback(parsed.reason === 'wrong_turn' ? 'wrong_turn' : 'illegal');
+      restoreScrollPosition(sx, sy);
+    } else {
+      restoreScrollPosition(sx, sy);
+    }
+  };
+
   const handleCoordChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const sx = window.scrollX;
+    const sy = window.scrollY;
     const nextVal = e.target.value;
     setCoordInput(nextVal);
 
     if (!nextVal.trim()) {
       setInputFeedback('none');
+      restoreScrollPosition(sx, sy);
       return;
     }
 
@@ -610,25 +663,29 @@ export const AnalysisStatsBar: React.FC<AnalysisStatsBarProps> = ({
       executeParsedMoves(parsed.moves);
     } else if (parsed.status === 'needs_promotion') {
       setInputFeedback('promo');
+      restoreScrollPosition(sx, sy);
     } else if (parsed.status === 'illegal') {
       setInputFeedback(parsed.reason === 'wrong_turn' ? 'wrong_turn' : 'illegal');
+      restoreScrollPosition(sx, sy);
     } else {
       setInputFeedback('none');
+      restoreScrollPosition(sx, sy);
     }
   };
 
   const handleCoordSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!coordInput.trim()) return;
-    const parsed = parseContinuousMoveInput(coordInput, fen, true);
-    if (parsed.status === 'execute') {
-      executeParsedMoves(parsed.moves);
-    } else if (parsed.status === 'illegal') {
-      setInputFeedback(parsed.reason === 'wrong_turn' ? 'wrong_turn' : 'illegal');
-    }
+    e.stopPropagation();
+    submitCoordInput();
   };
 
   const handleCoordKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      submitCoordInput();
+      return;
+    }
     if (
       e.key === 'ArrowUp' ||
       e.key === 'ArrowDown' ||
@@ -636,6 +693,7 @@ export const AnalysisStatsBar: React.FC<AnalysisStatsBarProps> = ({
       e.key === 'PageDown'
     ) {
       e.preventDefault();
+      e.stopPropagation();
       return;
     }
     if (e.key === 'Escape') {
@@ -667,31 +725,71 @@ export const AnalysisStatsBar: React.FC<AnalysisStatsBarProps> = ({
 
   return (
     <div
-      className="mt-1.5 border border-[#383632] bg-[#21201d] rounded-[4px] overflow-hidden"
+      className="mt-1.5 border border-[#383632] bg-[#21201d] rounded-[4px] overflow-hidden scroll-mt-20"
       aria-label={t.statsSummaryAria(sideLabel)}
     >
       {/* Accuracy Points Row (both sides) + Coordinate Move Input */}
       <div className="pl-2.5 sm:pl-3 h-9 flex items-center justify-between gap-2 text-xs overflow-hidden">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-            <span className="w-2.5 h-2.5 rounded-[2px] bg-[#edeae2] shrink-0" />
-            <span className={playerSide === 'white' ? 'text-[#e5e2dc] font-medium' : 'text-[#9b968e]'}>
-              {t.white}
-            </span>
-            <span className="font-mono font-semibold tabular-nums text-[#f2efe9] inline-block min-w-[36px] sm:min-w-[44px]">
-              {formatAcc(stats.whiteAccuracy)}
-            </span>
-          </span>
-          <span aria-hidden="true" className="text-[#4a4640]">·</span>
-          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-            <span className="w-2.5 h-2.5 rounded-[2px] bg-[#36332e] border border-[#6e6a62] shrink-0" />
-            <span className={playerSide === 'black' ? 'text-[#e5e2dc] font-medium' : 'text-[#9b968e]'}>
-              {t.black}
-            </span>
-            <span className="font-mono font-semibold tabular-nums text-[#f2efe9] inline-block min-w-[36px] sm:min-w-[44px]">
-              {formatAcc(stats.blackAccuracy)}
-            </span>
-          </span>
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0">
+          {(() => {
+            const isWhiteTurn = !boardMeta.gameOver && boardMeta.turn === 'w';
+            const isBlackTurn = !boardMeta.gameOver && boardMeta.turn === 'b';
+            return (
+              <>
+                <span
+                  aria-current={isWhiteTurn ? 'true' : undefined}
+                  title={isWhiteTurn ? `${t.turn}: ${t.white}` : undefined}
+                  className={`inline-flex items-center gap-1.5 px-1.5 sm:px-2 py-0.5 rounded-[3px] border whitespace-nowrap transition-colors ${
+                    isWhiteTurn
+                      ? 'bg-[#363229] border-[#e0a838]/75 text-white shadow-[0_0_0_1px_rgba(224,168,56,0.16)]'
+                      : 'border-transparent text-[#8c877f]'
+                  }`}
+                >
+                  <span
+                    className={`w-2.5 h-2.5 rounded-[2px] shrink-0 transition-colors ${
+                      isWhiteTurn ? 'bg-[#f4f1ea] ring-1 ring-[#e0a838]/70' : 'bg-[#edeae2]/65'
+                    }`}
+                  />
+                  <span className={isWhiteTurn ? 'text-[#ffd67a] font-semibold' : 'text-[#9b968e]'}>
+                    {t.white}
+                  </span>
+                  <span
+                    className={`font-mono font-semibold tabular-nums inline-block min-w-[34px] sm:min-w-[42px] ${
+                      isWhiteTurn ? 'text-white' : 'text-[#a8a39b]'
+                    }`}
+                  >
+                    {formatAcc(stats.whiteAccuracy)}
+                  </span>
+                </span>
+                <span aria-hidden="true" className="text-[#4a4640]">·</span>
+                <span
+                  aria-current={isBlackTurn ? 'true' : undefined}
+                  title={isBlackTurn ? `${t.turn}: ${t.black}` : undefined}
+                  className={`inline-flex items-center gap-1.5 px-1.5 sm:px-2 py-0.5 rounded-[3px] border whitespace-nowrap transition-colors ${
+                    isBlackTurn
+                      ? 'bg-[#363229] border-[#e0a838]/75 text-white shadow-[0_0_0_1px_rgba(224,168,56,0.16)]'
+                      : 'border-transparent text-[#8c877f]'
+                  }`}
+                >
+                  <span
+                    className={`w-2.5 h-2.5 rounded-[2px] border shrink-0 transition-colors ${
+                      isBlackTurn ? 'bg-[#1a1815] border-[#e0a838]' : 'bg-[#36332e] border-[#6e6a62]'
+                    }`}
+                  />
+                  <span className={isBlackTurn ? 'text-[#ffd67a] font-semibold' : 'text-[#9b968e]'}>
+                    {t.black}
+                  </span>
+                  <span
+                    className={`font-mono font-semibold tabular-nums inline-block min-w-[34px] sm:min-w-[42px] ${
+                      isBlackTurn ? 'text-white' : 'text-[#a8a39b]'
+                    }`}
+                  >
+                    {formatAcc(stats.blackAccuracy)}
+                  </span>
+                </span>
+              </>
+            );
+          })()}
         </div>
 
         <div className="flex items-center gap-2 h-full shrink-0">
@@ -743,8 +841,8 @@ export const AnalysisStatsBar: React.FC<AnalysisStatsBarProps> = ({
                   setInputFocused(true);
                   const saved = scrollBeforeFocusRef.current;
                   scrollBeforeFocusRef.current = null;
-                  if (saved && (window.scrollX !== saved.x || window.scrollY !== saved.y)) {
-                    window.scrollTo(saved.x, saved.y);
+                  if (saved) {
+                    restoreScrollPosition(saved.x, saved.y);
                   }
                 }}
                 onBlur={() => {

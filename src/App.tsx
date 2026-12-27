@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
-import { FileText, Globe, Heart, MoreVertical, Volume2, VolumeX, X } from 'lucide-react';
+import { FileText, Globe, Heart, MoreVertical, Volume2, VolumeX } from 'lucide-react';
 import { ChessBoard } from './components/ChessBoard';
 import { EnginePanel } from './components/EnginePanel';
 import { OpeningPanel, type TargetOpeningStatus } from './components/OpeningPanel';
@@ -1216,28 +1216,6 @@ export function App() {
       }${currentMoveSummary.missedBestSan ? ` · ${t.betterMovePrefix}: ${currentMoveSummary.missedBestSan}` : ''}`,
     };
   }, [currentMoveSummary, language, lastMove, t.betterMovePrefix]);
-
-  // Game status text
-  const gameStatus = useMemo(() => {
-    if (currentChess.isCheckmate()) {
-      const winner = currentChess.turn() === 'w' ? t.black : t.white;
-      return { text: `${t.checkmate} — ${winner} ${t.wins}`, over: true };
-    }
-    if (currentChess.isStalemate()) return { text: t.stalemate, over: true };
-    if (currentChess.isThreefoldRepetition()) return { text: t.threefold, over: true };
-    if (currentChess.isInsufficientMaterial()) return { text: t.insufficient, over: true };
-    if (currentChess.isDraw()) return { text: t.draw, over: true };
-    if (currentChess.inCheck()) {
-      return {
-        text: `${t.check} ${t.turn}: ${currentChess.turn() === 'w' ? t.white : t.black}`,
-        over: false,
-      };
-    }
-    return {
-      text: `${t.turn}: ${currentChess.turn() === 'w' ? t.white : t.black}`,
-      over: false,
-    };
-  }, [currentChess, t]);
 
   // Build current PGN string for export
   const currentPgn = useMemo(() => {
@@ -2872,121 +2850,8 @@ export function App() {
           </section>
 
           {!editMode && (
-            <div className="order-2 lg:order-none lg:col-start-2 lg:row-start-2 min-[1440px]:col-start-2 min-[1440px]:row-start-1 w-full max-w-[660px] mx-auto lg:mx-0 lg:max-w-none">
-              {/* Compact Board Footer: non-wrapping status row & fixed-height Goal box */}
-              <div className="flex flex-col gap-1.5 text-xs text-[#9c978f]">
-                {/* Row 1: Game status + optional GPS chip (fixed single-line height prevents wrap jump) */}
-                <div className="h-5 flex items-center justify-between gap-2 overflow-hidden">
-                  <span
-                    className={`truncate ${
-                      gameStatus.over ? 'text-[#f0c06c] font-semibold' : 'text-[#dcd8d0]'
-                    }`}
-                  >
-                    {gameStatus.text}
-                  </span>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    {gpsRouteInfo && (
-                      <span className="inline-flex items-center gap-1.5 text-[#7fd0ff] font-medium whitespace-nowrap">
-                        <span className="w-3 border-t-2 border-dashed border-[#2ea8f0] inline-block" />
-                        <span className="tabular-nums">
-                          {t.toggleEngine} #{gpsRouteInfo.multipv} · {gpsRouteInfo.steps.length} {t.movesUnit}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveGpsMultipv(null);
-                            setSelectedArrowGoal(null);
-                          }}
-                          className="text-[#9ccbe8] hover:text-white cursor-pointer"
-                          title={t.closeGps}
-                          aria-label={t.closeGps}
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </span>
-                    )}
-                    {(() => {
-                      const activeFooterTrap = activeTrapContext?.analysis ?? null;
-                      const activeFooterPreset = activeTrapContext?.preset ?? null;
-                      const bottomTrapSteps = activeFooterTrap
-                        ? activeFooterTrap.gpsSteps.filter((s) => s.isTrapSide).length
-                        : 0;
-                      const hasTrapVisual =
-                        Boolean(activeFooterTrap?.primaryMove) || bottomTrapSteps > 0;
-                      if (
-                        !showTrapArrows ||
-                        !activeFooterTrap ||
-                        !activeFooterPreset ||
-                        !showTrapGps ||
-                        gpsRouteInfo ||
-                        !hasTrapVisual
-                      ) {
-                        return null;
-                      }
-                      const trapDisplayName = activeFooterPreset.name.split('(')[0].trim();
-                      return (
-                        <span className="inline-flex items-center gap-1.5 text-[#ffd67a] font-medium whitespace-nowrap">
-                          <span className="w-3 border-t-2 border-solid border-[#e0a838] inline-block shrink-0" />
-                          <span
-                            className="truncate max-w-[220px]"
-                            title={activeFooterPreset.name}
-                          >
-                            {trapDisplayName}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setShowTrapGps(false)}
-                            className="text-[#d6b66f] hover:text-white cursor-pointer shrink-0"
-                            title={t.closeGps}
-                            aria-label={t.closeGps}
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </span>
-                      );
-                    })()}
-                  </div>
-                </div>
-
-                {/* Fixed-height slot: Strategic goal text shown when clicking any arrow shaft */}
-                <div className="h-[40px] px-3 rounded-[4px] border border-[#32302b] bg-[#1e1d1a] flex items-center justify-between gap-2 overflow-hidden">
-                  {selectedArrowGoal ? (
-                    <>
-                      <div className="flex items-center gap-2 min-w-0 text-[11px] leading-snug">
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: selectedArrowGoal.color }}
-                        />
-                        <div className="min-w-0 line-clamp-2">
-                          <span className="font-semibold text-[#f0ede7] mr-1.5">
-                            {selectedArrowGoal.title}:
-                          </span>
-                          <span className="text-[#cfcbc3]">{selectedArrowGoal.text}</span>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedArrowGoal(null);
-                          if (activeGpsMultipv !== null) setActiveGpsMultipv(null);
-                        }}
-                        className="p-0.5 text-[#8f8a82] hover:text-white cursor-pointer shrink-0"
-                        title={t.closeGoal}
-                        aria-label={t.closeGoal}
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </>
-                  ) : (
-                    <span className="text-[11px] text-[#78746d] truncate">
-                      {t.arrowGoalHint}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Trap selection panel placed directly below the arrow description */}
+            <div className="order-2 lg:order-none lg:col-start-2 lg:row-start-1 min-[1440px]:col-start-2 min-[1440px]:row-start-1 w-full max-w-[660px] mx-auto lg:mx-0 lg:max-w-none">
+              {/* Trap selection panel */}
               <TrapSelectorPanel
                 lang={language}
                 playerSide={orientation}
@@ -3003,8 +2868,8 @@ export function App() {
             </div>
           )}
 
-          {/* ENGINE COLUMN: Stockfish Engine Panel & Branching Move List */}
-          <aside className="order-4 lg:order-none lg:col-start-2 lg:row-start-1 min-[1440px]:col-start-4 min-[1440px]:row-start-1 flex flex-col gap-3.5 w-full">
+          {/* ENGINE COLUMN: Stockfish Engine Panel & Branching Move List (below TrapSelectorPanel on lg/xl, col 4 on 1440px+) */}
+          <aside className="order-4 lg:order-none lg:col-start-2 lg:row-start-2 min-[1440px]:col-start-4 min-[1440px]:row-start-1 flex flex-col gap-3.5 w-full">
             <EnginePanel
               lang={language}
               playerSide={orientation}
